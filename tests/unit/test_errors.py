@@ -56,6 +56,14 @@ def test_status_maps_to_taxonomy_member(status: int, expected: type[OpenProjectE
     assert error.hint, "every mapped error carries an actionable hint"
 
 
+def test_not_found_hint_names_missing_permission_as_a_cause() -> None:
+    # OpenProject hides resources the user may not see behind a 404.
+    hint = hint_for_status(404)
+    assert hint is not None
+    assert "not allowed to see it" in hint
+    assert "404, not 403" in hint
+
+
 @pytest.mark.parametrize("status", [400, 401, 403, 404, 409, 422, 429, 500, 503])
 def test_hint_table_is_specific_per_status(status: int) -> None:
     hint = hint_for_status(status)

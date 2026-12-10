@@ -67,8 +67,9 @@ STATUS_HINTS: dict[int, str] = {
     ),
     404: (
         "Not found. Either the id does not exist (ids come from the matching search_/list_ "
-        "tool), the resource was deleted, or the OpenProject module providing this endpoint "
-        "is not enabled on this instance."
+        "tool), the resource was deleted, the authenticated user is not allowed to see it "
+        "(OpenProject answers 404, not 403, for resources hidden from the user), or the "
+        "OpenProject module providing this endpoint is not enabled on this instance."
     ),
     409: (
         "The resource changed since it was read (stale lock_version). Re-read the resource "

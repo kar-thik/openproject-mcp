@@ -32,6 +32,10 @@ PATCH releases are fixes and strictly additive changes only.
 - `enable_tool_group` sends each `list_changed` notification (tools, resources,
   prompts) once. It used to send one of each per deployment rule in force, so a
   client re-read its lists several times for one call.
+- The `not_found` hint names missing permission as a cause. OpenProject answers
+  404 instead of 403 for a resource the authenticated user may not see, and
+  the hint used to mention only unknown ids, deleted resources and disabled
+  modules.
 
 ## [0.5.0] - 2026-10-29
 
