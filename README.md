@@ -13,10 +13,12 @@ saved queries, notifications, time tracking, versions, people and memberships, m
 documents, budgets and reporting — plus 4 report/workflow prompts and 3 resource templates.
 Built on FastMCP 4.x and httpx (HTTP/2); speaks MCP 2026-07-28 and the earlier handshake versions.
 
-This project is aimed at the OpenProject **Community edition**. OpenProject's Enterprise
-edition now ships with its own built-in MCP integration; this server brings the same
-capability to self-hosted Community instances. It runs fine against any edition — it only
-needs the public API v3.
+OpenProject ships an MCP server of its own: it arrived in 17.2 for the Enterprise edition and
+is part of the Community edition from 18.0
+([admin guide](https://www.openproject.org/docs/system-admin-guide/ai/mcp-server)). This
+project is independent of it. It runs outside the instance and needs only the public API v3
+and an API key, so it also serves Community instances older than 18.0, and it runs against
+any edition.
 
 Design principles, all enforced in code:
 
@@ -102,8 +104,8 @@ surface is in [Tools](#tools) and [Prompts and resources](#prompts-and-resources
 ## Requirements
 
 - Python >= 3.12
-- An OpenProject instance, version 14 LTS through 17.x (any edition; aimed at Community —
-  Enterprise ships its own MCP integration)
+- An OpenProject instance, version 14 LTS through 17.x (any edition). OpenProject 18 is not
+  tested yet, see [Supported OpenProject versions](#supported-openproject-versions)
 - An OpenProject API key: in OpenProject, go to **My account → Access tokens** and generate an
   API token
 
@@ -591,9 +593,12 @@ identifiers for the `project` argument of `weekly_report`, `daily_standup` and
 
 ## Supported OpenProject versions
 
-The server targets OpenProject **14 LTS through 17.x**. Instead of assuming one API dialect,
-it probes the instance lazily on first need and caches the result for an hour. The
-version-dependent surfaces:
+The server targets OpenProject **14 LTS through 17.x**. **OpenProject 18 is not tested yet**
+and is not in the compatibility matrix; if you run the server against 18 and something
+misbehaves, please open an issue with the output of `get_instance_info`.
+
+Instead of assuming one API dialect, the server probes the instance lazily on first need and
+caches the result for an hour. The version-dependent surfaces:
 
 - **Target versions**: work-package details expose `target_versions` on every supported
   instance. Create/update accept a list of version ids (`[]` clears); the schema selects
