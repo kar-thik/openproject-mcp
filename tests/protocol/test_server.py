@@ -410,6 +410,55 @@ async def test_disable_prunes_exactly_the_named_groups() -> None:
     )
 
 
+async def test_disable_tools_prunes_exactly_the_named_tools() -> None:
+    settings = Settings(  # type: ignore[call-arg]
+        _env_file=None,
+        url=TEST_URL,
+        api_key="test-token",
+        disable_tools=" delete_work_package, delete_project ,,",
+    )
+    async with Client(build_server(settings)) as client:
+        listed = {tool.name for tool in await client.list_tools()}
+        prompts = {prompt.name for prompt in await client.list_prompts()}
+        result = await client.call_tool(
+            "delete_work_package", {"id": 1, "confirm": True}, raise_on_error=False
+        )
+    assert listed == DEFAULT_TOOLS - {"delete_work_package", "delete_project"}
+    assert prompts == PROMPT_NAMES
+    # Refused by the server as a tool that does not exist: the tool body never runs.
+    assert result.is_error
+    assert result.content[0].text == "Unknown tool: 'delete_work_package'"
+
+
+async def test_disable_tools_accepts_a_tool_another_setting_already_hides() -> None:
+    settings = Settings(  # type: ignore[call-arg]
+        _env_file=None,
+        url=TEST_URL,
+        api_key="test-token",
+        read_only=True,
+        disable_tools="delete_membership,delete_work_package,list_projects",
+    )
+    async with Client(build_server(settings)) as client:
+        listed = {tool.name for tool in await client.list_tools()}
+    assert listed == READ_TOOLS - {"list_projects"}
+
+
+async def test_disable_tools_refuses_an_unknown_name_and_suggests_the_nearest() -> None:
+    settings = Settings(  # type: ignore[call-arg]
+        _env_file=None,
+        url=TEST_URL,
+        api_key="test-token",
+        disable_tools="delete_workpackage,weekly_report,delete_project",
+    )
+    with pytest.raises(ValueError, match="OPENPROJECT_MCP_DISABLE_TOOLS") as raised:
+        build_server(settings)
+    message = str(raised.value)
+    assert "delete_workpackage (did you mean delete_work_package?)" in message
+    # Prompts are not tools: naming one is an unknown tool, not a silent no-op.
+    assert "weekly_report" in message
+    assert "delete_project" not in message
+
+
 @pytest.mark.parametrize(
     ("disable", "hidden"),
     [

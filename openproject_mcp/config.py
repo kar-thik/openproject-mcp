@@ -119,6 +119,7 @@ class Settings(BaseSettings):
     read_only: bool = Field(default=False, validation_alias="OPENPROJECT_MCP_READ_ONLY")
     admin_tools: bool = Field(default=False, validation_alias="OPENPROJECT_MCP_ADMIN_TOOLS")
     disable: str = Field(default="", validation_alias="OPENPROJECT_MCP_DISABLE")
+    disable_tools: str = Field(default="", validation_alias="OPENPROJECT_MCP_DISABLE_TOOLS")
     profile: Profile = Field(default="core", validation_alias="OPENPROJECT_MCP_PROFILE")
     insecure: bool = Field(default=False, validation_alias="OPENPROJECT_MCP_INSECURE")
 
@@ -277,6 +278,12 @@ class Settings(BaseSettings):
     def disabled_groups(self) -> frozenset[str]:
         """Group tags dropped at startup (``OPENPROJECT_MCP_DISABLE=meetings,news``)."""
         return frozenset(part.strip() for part in self.disable.split(",") if part.strip())
+
+    @property
+    def disabled_tools(self) -> frozenset[str]:
+        """Tool names dropped at startup
+        (``OPENPROJECT_MCP_DISABLE_TOOLS=delete_work_package,delete_project``)."""
+        return frozenset(part.strip() for part in self.disable_tools.split(",") if part.strip())
 
     @property
     def profile_hidden_groups(self) -> frozenset[str]:
