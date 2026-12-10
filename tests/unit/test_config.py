@@ -8,7 +8,13 @@ from typing import Any
 import pytest
 from pydantic import ValidationError
 
-from openproject_mcp.config import Settings, check_runtime_config, runtime_warnings
+from openproject_mcp.config import (
+    Settings,
+    check_runtime_config,
+    create_file_roots,
+    missing_file_roots,
+    runtime_warnings,
+)
 from openproject_mcp.groups import CORE_PROFILE_HIDDEN_GROUPS
 
 #: Every environment variable the server reads, frozen at the first release.
@@ -317,11 +323,53 @@ def _settings(**overrides: Any) -> Settings:
     return Settings(_env_file=None, url="https://op", api_key="k", **overrides)  # type: ignore[call-arg]
 
 
-def test_file_roots_must_be_existing_directories(tmp_path: Path) -> None:
-    settings = _settings(upload_root=tmp_path / "missing", download_root=tmp_path)
-    problems = check_runtime_config(settings, "stdio")
+def test_missing_file_roots_are_not_a_problem_and_are_not_created_by_the_check(
+    tmp_path: Path,
+) -> None:
+    missing = tmp_path / "missing"
+    settings = _settings(upload_root=missing, download_root=tmp_path)
+    assert check_runtime_config(settings, "stdio") == []
+    assert missing_file_roots(settings) == [("OPENPROJECT_MCP_UPLOAD_ROOT", missing)]
+    assert not missing.exists()
+
+
+def test_a_file_root_that_is_a_file_is_a_problem(tmp_path: Path) -> None:
+    file = tmp_path / "not-a-directory"
+    file.write_text("x")
+    problems = check_runtime_config(_settings(download_root=file), "stdio")
     assert len(problems) == 1
-    assert "OPENPROJECT_MCP_UPLOAD_ROOT" in problems[0]
+    assert "OPENPROJECT_MCP_DOWNLOAD_ROOT must be a directory" in problems[0]
+
+
+def test_create_file_roots_creates_missing_roots_with_parents(tmp_path: Path) -> None:
+    upload = tmp_path / "a" / "b" / "upload"
+    download = tmp_path / "download"
+    download.mkdir()
+    (download / "kept.txt").write_text("x")
+    settings = _settings(upload_root=upload, download_root=download)
+    assert create_file_roots(settings) == []
+    assert upload.is_dir()
+    assert (download / "kept.txt").read_text() == "x"
+    assert missing_file_roots(settings) == []
+    assert create_file_roots(_settings()) == []
+
+
+def test_create_file_roots_reports_a_root_it_cannot_create(tmp_path: Path) -> None:
+    file = tmp_path / "file"
+    file.write_text("x")
+    problems = create_file_roots(_settings(upload_root=file / "below"))
+    assert len(problems) == 1
+    assert problems[0].startswith("OPENPROJECT_MCP_UPLOAD_ROOT could not be created")
+
+
+def test_download_dir_is_checked_against_a_root_that_does_not_exist_yet(tmp_path: Path) -> None:
+    root = tmp_path / "root"
+    outside = _settings(download_root=root, download_dir=tmp_path / "elsewhere")
+    assert "OPENPROJECT_MCP_DOWNLOAD_DIR" in check_runtime_config(outside, "stdio")[0]
+    assert (
+        check_runtime_config(_settings(download_root=root, download_dir=root / "sub"), "stdio")
+        == []
+    )
 
 
 def test_download_dir_must_lie_inside_the_download_root(tmp_path: Path) -> None:

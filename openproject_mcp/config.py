@@ -384,16 +384,14 @@ def check_runtime_config(settings: Settings, transport: TransportName) -> list[s
             "provide at least one non-empty bearer token (or unset it and use "
             "OPENPROJECT_MCP_INSECURE=1, local development only)"
         )
-    for name, root in (
-        ("OPENPROJECT_MCP_UPLOAD_ROOT", settings.upload_root),
-        ("OPENPROJECT_MCP_DOWNLOAD_ROOT", settings.download_root),
-    ):
-        if root is not None and not root.expanduser().is_dir():
-            problems.append(f"{name} must be an existing directory: {root}")
+    # A missing root is created at startup (see create_file_roots); only a path
+    # that exists as something else is a problem here.
+    for name, root in _file_roots(settings):
+        if root.exists() and not root.is_dir():
+            problems.append(f"{name} must be a directory, but it is a file: {root}")
     if (
         settings.download_root is not None
         and settings.download_dir is not None
-        and settings.download_root.expanduser().is_dir()
         and not settings.download_dir.expanduser()
         .resolve()
         .is_relative_to(settings.download_root.expanduser().resolve())
@@ -402,6 +400,44 @@ def check_runtime_config(settings: Settings, transport: TransportName) -> list[s
             "OPENPROJECT_MCP_DOWNLOAD_DIR must lie inside OPENPROJECT_MCP_DOWNLOAD_ROOT "
             f"({settings.download_dir} is outside {settings.download_root})"
         )
+    return problems
+
+
+def _file_roots(settings: Settings) -> list[tuple[str, Path]]:
+    """The configured file roots as ``(variable name, expanded path)``."""
+    return [
+        (name, root.expanduser())
+        for name, root in (
+            ("OPENPROJECT_MCP_UPLOAD_ROOT", settings.upload_root),
+            ("OPENPROJECT_MCP_DOWNLOAD_ROOT", settings.download_root),
+        )
+        if root is not None
+    ]
+
+
+def missing_file_roots(settings: Settings) -> list[tuple[str, Path]]:
+    """Configured file roots that do not exist yet, as ``(variable name, path)``."""
+    return [(name, root) for name, root in _file_roots(settings) if not root.exists()]
+
+
+def create_file_roots(settings: Settings) -> list[str]:
+    """Create the configured file roots that are missing, parents included.
+
+    A client that sets a root in a per-project configuration would otherwise
+    fail on every fresh clone, where the folder is not committed. A relative
+    path resolves against the server's working directory.
+
+    Returns:
+        Human-readable problems for roots that could not be created, empty when
+        every configured root is now a directory.
+    """
+    problems: list[str] = []
+    for name, root in _file_roots(settings):
+        try:
+            root.mkdir(parents=True, exist_ok=True)
+        except OSError as exc:
+            reason = exc.strerror or type(exc).__name__
+            problems.append(f"{name} could not be created: {root} ({reason})")
     return problems
 
 

@@ -242,8 +242,8 @@ From-source users can start from
 | `OPENPROJECT_MCP_PROFILE` | `core` | `core` hides the module-backed groups at startup; a client can bring one back with `enable_tool_group` (see below). `full` lists every group. |
 | `OPENPROJECT_MCP_INSECURE` | `false` | Allow `--transport http` to start without auth tokens. Local development only. |
 | `OPENPROJECT_MCP_DOWNLOAD_DIR` | `./openproject-downloads` | Directory where `download_attachment` writes files (created if missing; default is relative to the server's working directory). |
-| `OPENPROJECT_MCP_UPLOAD_ROOT` | unset | When set, `upload_attachment` and `create_work_package(attachment_paths)` read only files beneath this existing directory; paths and symlinks resolving outside it are refused. Recommended for `--transport http`. |
-| `OPENPROJECT_MCP_DOWNLOAD_ROOT` | unset | When set, `download_attachment` writes only beneath this existing directory and saves there by default; a `save_dir` outside it is refused. Recommended for `--transport http`. |
+| `OPENPROJECT_MCP_UPLOAD_ROOT` | unset | When set, `upload_attachment` and `create_work_package(attachment_paths)` read only files beneath this directory; paths and symlinks resolving outside it are refused. A missing directory is created at startup; a relative path resolves against the server's working directory. Recommended for `--transport http`. |
+| `OPENPROJECT_MCP_DOWNLOAD_ROOT` | unset | When set, `download_attachment` writes only beneath this directory and saves there by default; a `save_dir` outside it is refused. A missing directory is created at startup; a relative path resolves against the server's working directory. Recommended for `--transport http`. |
 | `OPENPROJECT_MCP_MAX_DOWNLOAD_MB` | `100` | Size cap for attachment downloads, in MiB. |
 | `OPENPROJECT_MCP_MAX_INLINE_MB` | `10` | Size cap for attachment bytes returned inline by the `openproject://attachment` resource, in MiB (never above the download cap). |
 | `OPENPROJECT_MCP_CACHE_TTL` | `300` | TTL in seconds for the metadata cache (statuses, types, priorities, schemas). |

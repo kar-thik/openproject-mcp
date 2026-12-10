@@ -15,7 +15,13 @@ from collections.abc import Sequence
 from pydantic import ValidationError
 
 from openproject_mcp import __version__
-from openproject_mcp.config import Settings, check_runtime_config, runtime_warnings
+from openproject_mcp.config import (
+    Settings,
+    check_runtime_config,
+    create_file_roots,
+    missing_file_roots,
+    runtime_warnings,
+)
 
 __all__ = ["main"]
 
@@ -111,8 +117,19 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(f"openproject-mcp: warning: {warning}", file=sys.stderr)
 
     if args.check:
+        # --check never writes to disk; it only says what a start would create.
+        for name, root in missing_file_roots(settings):
+            print(
+                f"openproject-mcp: note: {name} does not exist and will be created "
+                f"at startup: {root}",
+                file=sys.stderr,
+            )
         print(f"openproject-mcp: configuration OK ({settings.url})", file=sys.stderr)
         return EXIT_OK
+
+    problems = create_file_roots(settings)
+    if problems:
+        return _fail("cannot start, a file root could not be created", problems)
 
     # Imported here so `--help` and `--check` stay fast and dependency-light.
     from openproject_mcp.server import build_server
