@@ -34,7 +34,8 @@ Non-negotiables for this module:
   it lifts a group hidden by ``OPENPROJECT_MCP_PROFILE=core`` for the calling
   session only (FastMCP session visibility rules, which notify that session
   with ``tools/list_changed``), then re-asserts the deployment rules so that
-  ``READ_ONLY``, the admin gate and ``DISABLE`` can never be bypassed.
+  ``READ_ONLY``, the admin gate, ``DISABLE`` and ``DISABLE_TOOLS`` can never
+  be bypassed.
 """
 
 from __future__ import annotations
@@ -43,6 +44,7 @@ from collections.abc import Awaitable, Callable, Mapping, Sequence
 from typing import TYPE_CHECKING, Annotated, Any, Literal
 
 from fastmcp.server.dependencies import get_context
+from fastmcp.server.transforms.visibility import get_visibility_rules, save_visibility_rules
 from mcp_types.version import MODERN_PROTOCOL_VERSIONS
 from pydantic import BaseModel, Field
 
@@ -72,6 +74,7 @@ from openproject_mcp.tools._shared import (
     PARENT_GROUP,
     READ,
     ToolContext,
+    VisibilityRule,
     build_envelope,
     deployment_rules,
     get_configuration,
@@ -710,6 +713,37 @@ def _visibility_scope(
     )
 
 
+def _session_rule(
+    enabled: bool, *, tags: frozenset[str] = frozenset(), names: frozenset[str] = frozenset()
+) -> dict[str, Any]:
+    """One stored visibility rule, in the shape ``ctx.enable_components`` writes."""
+    return {
+        "enabled": enabled,
+        "names": sorted(names) if names else None,
+        "keys": None,
+        "version": None,
+        "tags": sorted(tags) if tags else None,
+        "components": ["tool"] if names else None,
+        "match_all": False,
+    }
+
+
+async def _enable_group(ctx: Context, group: str, limits: Sequence[VisibilityRule]) -> None:
+    """Lift ``group`` for the calling client and re-assert the operator's hard limits.
+
+    Session rules apply after the global ones, last match wins, so the limits follow the
+    enable: a group can then never reveal a write, admin or operator-removed tool.
+
+    The rules are stored in one write. ``ctx.enable_components`` and
+    ``ctx.disable_components`` each notify the client of changed tool, resource and prompt
+    lists, so one call per rule told it to re-read its lists once per rule.
+    """
+    rules = await get_visibility_rules(ctx)
+    rules.append(_session_rule(True, tags=frozenset({group})))
+    rules.extend(_session_rule(False, tags=limit.tags, names=limit.names) for limit in limits)
+    await save_visibility_rules(ctx, rules)
+
+
 def register(mcp: FastMCP) -> None:
     """Register the metadata tools. Phase 1 fills in the three read tools."""
 
@@ -1155,8 +1189,9 @@ def register(mcp: FastMCP) -> None:
         'enabled' or 'already_visible'. Re-read your tool list before calling the new tools.
 
         Pitfalls: it only lifts the core profile. It cannot override read-only mode (write
-        tools stay hidden, see ``notes``), the admin gate, or groups the operator removed with
-        OPENPROJECT_MCP_DISABLE, which fail with invalid_input. ``scope`` says who else sees
+        tools stay hidden, see ``notes``), the admin gate, tools the operator removed with
+        OPENPROJECT_MCP_DISABLE_TOOLS, or groups removed with OPENPROJECT_MCP_DISABLE, which
+        fail with invalid_input. ``scope`` says who else sees
         the group: this session, everyone on the same bearer token, or this stdio process.
 
         Cross-references: ``get_instance_info`` shows which modules this instance supports.
@@ -1203,11 +1238,7 @@ def register(mcp: FastMCP) -> None:
                 scope=scope,
             )
 
-        await ctx.enable_components(tags={group})
-        # Session rules apply after the global ones, last match wins: re-assert the operator's
-        # hard limits so enabling a group can never reveal a write, admin or disabled tool.
-        for rule in deployment_rules(settings, tool_context.transport):
-            await ctx.disable_components(tags=set(rule.tags))
+        await _enable_group(ctx, group, deployment_rules(settings, tool_context.transport))
         after = await ctx.fastmcp.list_tools()
 
         notes: list[str] = []

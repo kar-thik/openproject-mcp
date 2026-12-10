@@ -16,7 +16,7 @@ Assembly order:
    the :class:`ToolContext` that tools reach via ``_shared.get_tool_context()``;
 4. every tool module's ``register(mcp)`` called;
 5. tag-based deployment filtering applied (``READ_ONLY``, ``ADMIN_TOOLS``,
-   ``DISABLE``), then the ``OPENPROJECT_MCP_PROFILE`` groups.
+   ``DISABLE``, ``DISABLE_TOOLS``), then the ``OPENPROJECT_MCP_PROFILE`` groups.
 
 The tool set is fixed at startup. The one runtime change is
 ``enable_tool_group``: it re-enables a group hidden by ``PROFILE=core`` for the
@@ -25,7 +25,10 @@ calling session only, and emits ``tools/list_changed`` to that session only.
 
 from __future__ import annotations
 
+import asyncio
+import difflib
 from collections.abc import AsyncGenerator
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import AsyncExitStack, asynccontextmanager
 from typing import Any
 
@@ -49,7 +52,12 @@ from openproject_mcp.tools._shared import (
     profile_rules,
 )
 
-__all__ = ["CORE_PROFILE_INSTRUCTIONS", "SERVER_INSTRUCTIONS", "build_server"]
+__all__ = [
+    "CORE_PROFILE_INSTRUCTIONS",
+    "SERVER_INSTRUCTIONS",
+    "build_server",
+    "disabled_tools_problem",
+]
 
 logger = get_logger("server")
 
@@ -102,6 +110,7 @@ def build_lifespan(
                 "read_only": settings.read_only,
                 "admin_tools": settings.admin_tools,
                 "disabled_groups": sorted(settings.disabled_groups) or None,
+                "disabled_tools": sorted(settings.disabled_tools) or None,
                 "profile": settings.profile,
             },
         )
@@ -133,12 +142,14 @@ def apply_tag_filters(mcp: FastMCP, settings: Settings, transport: TransportName
     * ``admin`` tools stay hidden unless ``OPENPROJECT_MCP_ADMIN_TOOLS=1``.
     * ``OPENPROJECT_MCP_DISABLE=meetings,news`` drops whole group tags to cut
       prompt cost.
+    * ``OPENPROJECT_MCP_DISABLE_TOOLS=delete_work_package`` drops single tools
+      by name.
     * Over HTTP, file tools whose ``OPENPROJECT_MCP_*_ROOT`` is unset are hidden.
     * ``OPENPROJECT_MCP_PROFILE=core`` hides the module-backed groups.
 
     These are global and fixed at startup. The one runtime change is
     ``enable_tool_group``, which lifts a ``core``-hidden group for the calling
-    session only (re-asserting the first four rules) and emits
+    session only (re-asserting the first five rules) and emits
     ``tools/list_changed`` to that session only.
     """
     unknown = settings.unknown_disabled_groups
@@ -148,7 +159,52 @@ def apply_tag_filters(mcp: FastMCP, settings: Settings, transport: TransportName
             extra={"unknown": sorted(unknown)},
         )
     for rule in [*deployment_rules(settings, transport), *profile_rules(settings)]:
-        mcp.disable(tags=set(rule.tags))
+        if rule.names:
+            mcp.disable(names=set(rule.names), components={"tool"})
+        else:
+            mcp.disable(tags=set(rule.tags))
+
+
+def _tool_names(mcp: FastMCP) -> frozenset[str]:
+    """Names of the tools ``mcp`` lists right now.
+
+    FastMCP only lists asynchronously and ``build_server`` is synchronous and
+    may run inside an event loop, so the listing runs on a helper thread.
+    """
+
+    async def names() -> frozenset[str]:
+        return frozenset(tool.name for tool in await mcp.list_tools())
+
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        return pool.submit(asyncio.run, names()).result()
+
+
+def _unknown_tools_problem(unknown: frozenset[str], known: frozenset[str]) -> str:
+    parts: list[str] = []
+    for name in sorted(unknown):
+        close = difflib.get_close_matches(name, known, n=1)
+        parts.append(f"{name} (did you mean {close[0]}?)" if close else name)
+    return (
+        "OPENPROJECT_MCP_DISABLE_TOOLS names unknown tools: "
+        + ", ".join(parts)
+        + " — the server refuses to start so that a typo cannot leave a tool enabled"
+    )
+
+
+def disabled_tools_problem(settings: Settings) -> str | None:
+    """The startup problem with ``OPENPROJECT_MCP_DISABLE_TOOLS``, or None.
+
+    Unlike an unknown group in ``OPENPROJECT_MCP_DISABLE`` (a warning), an
+    unknown tool name is fatal: the variable exists to remove a specific tool,
+    and a misspelt name would silently leave it enabled.
+    """
+    if not settings.disabled_tools:
+        return None
+    registry: FastMCP = FastMCP(name=SERVER_NAME)
+    register_all(registry)
+    known = _tool_names(registry)
+    unknown = settings.disabled_tools - known
+    return _unknown_tools_problem(unknown, known) if unknown else None
 
 
 def build_server(
@@ -163,6 +219,9 @@ def build_server(
     Returns:
         A configured :class:`FastMCP` instance. Nothing has connected to
         OpenProject yet — that happens when the lifespan runs.
+
+    Raises:
+        ValueError: ``OPENPROJECT_MCP_DISABLE_TOOLS`` names a tool that does not exist.
     """
     resolved = settings or Settings()
     configure_logging(resolved)
@@ -185,6 +244,11 @@ def build_server(
         middleware=[CompactOutputSchemas(), ClaudeToolMeta()],
     )
     register_all(mcp)
+    if resolved.disabled_tools:
+        known = _tool_names(mcp)
+        unknown = resolved.disabled_tools - known
+        if unknown:
+            raise ValueError(_unknown_tools_problem(unknown, known))
     prompts.register(mcp)
     resources.register(mcp)
     completions.register(mcp)

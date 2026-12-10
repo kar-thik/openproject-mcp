@@ -25,6 +25,7 @@ ENV_SURFACE = frozenset(
         "OPENPROJECT_MCP_READ_ONLY",
         "OPENPROJECT_MCP_ADMIN_TOOLS",
         "OPENPROJECT_MCP_DISABLE",
+        "OPENPROJECT_MCP_DISABLE_TOOLS",
         "OPENPROJECT_MCP_PROFILE",
         "OPENPROJECT_MCP_INSECURE",
         "OPENPROJECT_MCP_DOWNLOAD_DIR",
@@ -68,6 +69,7 @@ def test_every_documented_env_var_is_read(monkeypatch: pytest.MonkeyPatch) -> No
         "OPENPROJECT_MCP_READ_ONLY": "1",
         "OPENPROJECT_MCP_ADMIN_TOOLS": "true",
         "OPENPROJECT_MCP_DISABLE": "meetings, news",
+        "OPENPROJECT_MCP_DISABLE_TOOLS": "delete_work_package, delete_project",
         "OPENPROJECT_MCP_PROFILE": "CORE",
         "OPENPROJECT_MCP_DOWNLOAD_DIR": "/tmp/downloads",
         "OPENPROJECT_MCP_UPLOAD_ROOT": "/srv/uploads",
@@ -97,6 +99,7 @@ def test_every_documented_env_var_is_read(monkeypatch: pytest.MonkeyPatch) -> No
     assert settings.api_key is not None and settings.api_key.get_secret_value() == "secret"
     assert settings.read_only and settings.admin_tools and settings.insecure
     assert settings.disabled_groups == {"meetings", "news"}
+    assert settings.disabled_tools == {"delete_work_package", "delete_project"}
     assert settings.profile == "core"
     assert str(settings.download_dir) == "/tmp/downloads"
     assert str(settings.upload_root) == "/srv/uploads"

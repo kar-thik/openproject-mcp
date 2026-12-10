@@ -2,7 +2,7 @@
 
 ``OPENPROJECT_MCP_PROFILE=core`` hides the module-backed groups at startup;
 ``enable_tool_group`` lifts one and must never bypass ``READ_ONLY``, the admin
-gate or ``OPENPROJECT_MCP_DISABLE``. Who sees the lifted group depends on the
+gate, ``OPENPROJECT_MCP_DISABLE`` or ``OPENPROJECT_MCP_DISABLE_TOOLS``. Who sees the lifted group depends on the
 protocol era: one session on a handshake-era client; on MCP 2026-07-28, which
 has no session, every connection with the same bearer token over HTTP, or the
 whole process over stdio.
@@ -40,14 +40,26 @@ MEETINGS_READ_TOOLS = MEETINGS_GROUP_TOOLS - WRITE_TOOLS
 
 
 class ListChangedCounter(MessageHandler):
-    """Counts ``notifications/tools/list_changed`` received by one client."""
+    """Counts the ``list_changed`` notifications received by one client."""
 
     def __init__(self) -> None:
         super().__init__()
         self.tool_list_changed = 0
+        self.resource_list_changed = 0
+        self.prompt_list_changed = 0
 
     async def on_tool_list_changed(self, message: mcp.types.ToolListChangedNotification) -> None:
         self.tool_list_changed += 1
+
+    async def on_resource_list_changed(
+        self, message: mcp.types.ResourceListChangedNotification
+    ) -> None:
+        self.resource_list_changed += 1
+
+    async def on_prompt_list_changed(
+        self, message: mcp.types.PromptListChangedNotification
+    ) -> None:
+        self.prompt_list_changed += 1
 
 
 def _settings(**overrides: Any) -> Settings:
@@ -276,6 +288,74 @@ async def test_enable_tool_group_is_annotated_as_a_local_read() -> None:
     assert tool.annotations is not None
     assert tool.annotations.read_only_hint is True
     assert tool.annotations.open_world_hint is False
+
+
+async def test_enable_tool_group_notifies_once_however_many_limits_apply() -> None:
+    # Over HTTP without file roots the limits are the admin gate, both file tags, a
+    # disabled group and a disabled tool: one stored rule each, but one notification.
+    counter = ListChangedCounter()
+    server = build_server(
+        _http_settings(insecure=True, disable="news", disable_tools="delete_meeting"),
+        transport="http",
+    )
+    async with (
+        asgi_server(server) as running,
+        running.client(mode="legacy", message_handler=counter) as client,
+    ):
+        result = await client.call_tool("enable_tool_group", {"group": "meetings"})
+        assert await _names(client) >= MEETINGS_GROUP_TOOLS - {"delete_meeting"}
+    assert not result.is_error
+    assert counter.tool_list_changed == 1
+    assert counter.resource_list_changed == 1
+    assert counter.prompt_list_changed == 1
+
+
+async def test_disabled_tool_stays_hidden_when_its_group_is_enabled() -> None:
+    server = build_server(_settings(profile="core", disable_tools="delete_meeting,get_meeting"))
+    async with Client(server) as client:
+        result = await client.call_tool("enable_tool_group", {"group": "meetings"})
+        listed = await _names(client)
+        call = await client.call_tool(
+            "delete_meeting", {"id": 1, "confirm": True}, raise_on_error=False
+        )
+    structured = result.structured_content
+    assert structured is not None
+    expected = MEETINGS_GROUP_TOOLS - {"delete_meeting", "get_meeting"}
+    assert set(structured["tools_enabled"]) == expected
+    assert listed >= expected
+    assert not listed & {"delete_meeting", "get_meeting"}
+    # Refused by the server as a tool that does not exist: the tool body never runs.
+    assert call.is_error
+    assert call.content[0].text == "Unknown tool: 'delete_meeting'"
+
+
+async def test_disabled_tool_stays_hidden_for_the_bearer_token_on_modern_http_clients() -> None:
+    server = build_server(
+        _http_settings(auth_tokens="alpha", disable_tools="delete_news"), transport="http"
+    )
+    alpha = {"Authorization": "Bearer alpha"}
+    async with asgi_server(server) as running:
+        async with running.client(headers=alpha, mode="auto") as first:
+            result = await first.call_tool("enable_tool_group", {"group": "news"})
+        async with running.client(headers=alpha, mode="auto") as again:
+            listed = await _names(again)
+    assert result.structured_content is not None
+    assert result.structured_content["scope"] == "token"
+    assert listed >= NEWS_GROUP_TOOLS - {"delete_news"}
+    assert "delete_news" not in listed
+
+
+async def test_disabled_tool_stays_hidden_for_the_session_on_legacy_http_clients() -> None:
+    server = build_server(
+        _http_settings(insecure=True, disable_tools="delete_news"), transport="http"
+    )
+    async with asgi_server(server) as running, running.client(mode="legacy") as client:
+        result = await client.call_tool("enable_tool_group", {"group": "news"})
+        listed = await _names(client)
+    assert result.structured_content is not None
+    assert result.structured_content["scope"] == "session"
+    assert listed >= NEWS_GROUP_TOOLS - {"delete_news"}
+    assert "delete_news" not in listed
 
 
 async def test_unknown_disable_names_warn_and_the_server_still_lists(

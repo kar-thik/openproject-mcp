@@ -238,6 +238,7 @@ From-source users can start from
 | `OPENPROJECT_MCP_READ_ONLY` | `false` | Serve read tools only: every write, destructive and admin tool is removed at startup. |
 | `OPENPROJECT_MCP_ADMIN_TOOLS` | `false` | Expose the three admin-gated membership write tools (hidden by default). |
 | `OPENPROJECT_MCP_DISABLE` | empty | Comma-separated group tags to remove whole tool groups at startup (see below). |
+| `OPENPROJECT_MCP_DISABLE_TOOLS` | empty | Comma-separated tool names to remove single tools at startup (see below). An unknown name stops the server from starting. |
 | `OPENPROJECT_MCP_PROFILE` | `core` | `core` hides the module-backed groups at startup; a client can bring one back with `enable_tool_group` (see below). `full` lists every group. |
 | `OPENPROJECT_MCP_INSECURE` | `false` | Allow `--transport http` to start without auth tokens. Local development only. |
 | `OPENPROJECT_MCP_DOWNLOAD_DIR` | `./openproject-downloads` | Directory where `download_attachment` writes files (created if missing; default is relative to the server's working directory). |
@@ -267,7 +268,7 @@ held in memory as Pydantic `SecretStr` values and are never written to logs; the
 
 ### Limiting what the model can do
 
-Four settings shrink the tool surface at startup. The tool list is then fixed for the lifetime
+Five settings shrink the tool surface at startup. The tool list is then fixed for the lifetime
 of the process, with one exception: `enable_tool_group` can bring back a group hidden by the
 `core` profile, for the calling client (see below for what that means per protocol version).
 
@@ -281,6 +282,12 @@ of the process, with one exception: `enable_tool_group` can bring back a group h
   `documents`, `budgets`, `news`, `reporting` — the same tags that head each section of the
   tool catalog below — plus `meetings_recurring`, a sub-tag of `meetings` that drops only the
   six recurring-meeting tools (`meetings` drops them too).
+- `OPENPROJECT_MCP_DISABLE_TOOLS` removes single tools by name, e.g.
+  `OPENPROJECT_MCP_DISABLE_TOOLS=delete_work_package,delete_project`. The names are the ones
+  in the tool catalog below. A name that matches no tool stops the server from starting
+  (`--check` reports it too), so a typo cannot leave a tool enabled. It removes tools only:
+  prompts and resources are not affected, and descriptions of other tools may still mention
+  a removed tool.
 - `OPENPROJECT_MCP_PROFILE` defaults to `core` (since 0.4.0), which hides the module-backed
   groups — `meetings`, `news`, `documents`, `wiki`, `budgets`, `git_activity` and
   `reporting`, plus the two reporting prompts — so a session starts with a smaller tool list.
@@ -299,10 +306,10 @@ of the process, with one exception: `enable_tool_group` can bring back a group h
     one client anyway.
 
   Enabled groups are forgotten after 24 hours idle. `enable_tool_group` never lifts
-  `READ_ONLY`, the admin gate or `OPENPROJECT_MCP_DISABLE`; it lives in the `metadata` group,
+  `READ_ONLY`, the admin gate, `OPENPROJECT_MCP_DISABLE` or `OPENPROJECT_MCP_DISABLE_TOOLS`; it lives in the `metadata` group,
   so disabling that group removes it.
 
-Independent of all four, every destructive tool (the 13 permanent deletes) requires an
+Independent of all five, every destructive tool (the 13 permanent deletes) requires an
 explicit `confirm=true` argument before it acts.
 
 ## Transports

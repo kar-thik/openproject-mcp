@@ -97,6 +97,13 @@ def main(argv: Sequence[str] | None = None) -> int:
         return _fail("invalid configuration", problems)
 
     problems = check_runtime_config(settings, args.transport)
+    if settings.disabled_tools:
+        # Needs the tool registry, so it is imported only when the variable is set.
+        from openproject_mcp.server import disabled_tools_problem
+
+        problem = disabled_tools_problem(settings)
+        if problem is not None:
+            problems.append(problem)
     if problems:
         return _fail("cannot start, configuration is incomplete", problems)
 

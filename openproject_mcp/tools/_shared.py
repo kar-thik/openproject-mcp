@@ -214,16 +214,20 @@ def tool_tags(group: str, *kinds: str, subgroup: str | None = None) -> set[str]:
 
 @dataclass(frozen=True, slots=True)
 class VisibilityRule:
-    """Tags whose components are disabled; rules apply in order, last match wins."""
+    """Components to disable: everything carrying one of ``tags``, or the tools in ``names``.
 
-    tags: frozenset[str]
+    A rule sets one of the two. Rules apply in order, last match wins.
+    """
+
+    tags: frozenset[str] = frozenset()
+    names: frozenset[str] = frozenset()
 
 
 def deployment_rules(
     settings: Settings, transport: TransportName = "stdio"
 ) -> list[VisibilityRule]:
-    """The operator's hard limits: ``READ_ONLY``, the admin gate, ``DISABLE`` and,
-    over HTTP, the file tools whose root is unset.
+    """The operator's hard limits: ``READ_ONLY``, the admin gate, ``DISABLE``,
+    ``DISABLE_TOOLS`` and, over HTTP, the file tools whose root is unset.
 
     Applied globally at startup, and re-asserted on a session after
     ``enable_tool_group`` so that re-enabling a group can never reveal a write,
@@ -236,6 +240,8 @@ def deployment_rules(
         rules.append(VisibilityRule(frozenset({ADMIN})))
     if settings.disabled_groups:
         rules.append(VisibilityRule(settings.disabled_groups))
+    if settings.disabled_tools:
+        rules.append(VisibilityRule(names=settings.disabled_tools))
     if transport == "http":
         if settings.upload_root is None:
             rules.append(VisibilityRule(frozenset({LOCAL_READ})))

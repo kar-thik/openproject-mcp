@@ -71,6 +71,12 @@
           "format": "string"
         },
         {
+          "name": "OPENPROJECT_MCP_DISABLE_TOOLS",
+          "description": "Comma-separated tool names to drop, e.g. delete_work_package,delete_project",
+          "isRequired": false,
+          "format": "string"
+        },
+        {
           "name": "OPENPROJECT_MCP_PROFILE",
           "description": "core (default) or full: core hides the module-backed tool groups at startup",
           "isRequired": false,

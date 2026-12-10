@@ -15,6 +15,16 @@ PATCH releases are fixes and strictly additive changes only.
 - HTTP deployments can map MCP bearer tokens to individual OpenProject API keys
   with `OPENPROJECT_MCP_USER_KEYS_FILE`. Tools, resources and completions use
   the authenticated account's permissions and metadata cache scope.
+- `OPENPROJECT_MCP_DISABLE_TOOLS` removes single tools by name at startup, e.g.
+  `OPENPROJECT_MCP_DISABLE_TOOLS=delete_work_package,delete_project`.
+  `enable_tool_group` cannot bring them back. A name that matches no tool
+  stops the server from starting, and `--check` reports it.
+
+### Fixed
+
+- `enable_tool_group` sends each `list_changed` notification (tools, resources,
+  prompts) once. It used to send one of each per deployment rule in force, so a
+  client re-read its lists several times for one call.
 
 ## [0.5.0] - 2026-10-29
 
