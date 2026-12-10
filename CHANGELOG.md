@@ -20,6 +20,13 @@ PATCH releases are fixes and strictly additive changes only.
   `enable_tool_group` cannot bring them back. A name that matches no tool
   stops the server from starting, and `--check` reports it.
 
+### Changed
+
+- `OPENPROJECT_MCP_UPLOAD_ROOT` and `OPENPROJECT_MCP_DOWNLOAD_ROOT` are created
+  at startup when the directory is missing, parents included, instead of
+  refusing to start. The server still refuses when the path is a file or
+  cannot be created. `--check` reports a missing root and creates nothing (#44).
+
 ### Fixed
 
 - `enable_tool_group` sends each `list_changed` notification (tools, resources,
