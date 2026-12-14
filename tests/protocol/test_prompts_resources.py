@@ -478,6 +478,39 @@ async def test_the_project_resource_returns_the_overview(
     assert payload["status_code"] == "on_track"
     assert payload["description"] == "The platform team's board."
     assert payload["updated_at"] == "2026-07-06T09:00:00Z"
+    assert payload["custom_fields"] == []
+    assert payload["notes"] is None
+
+
+async def test_the_project_resource_carries_attribute_values_without_a_schema_request(
+    mcp_client: Client[Any], mock_api: respx.MockRouter
+) -> None:
+    project = {
+        **PROJECT,
+        "customField3": 125000.5,
+        "_links": {
+            **PROJECT["_links"],
+            "customField1": {"href": "/api/v3/custom_options/22", "title": "Execution"},
+        },
+    }
+    mock_api.get("projects/platform").mock(return_value=httpx.Response(200, json=project))
+    schema = mock_api.get("projects/schema").mock(return_value=httpx.Response(200, json={}))
+
+    contents = await mcp_client.read_resource("openproject://project/platform")
+    payload = json.loads(contents[0].text)  # type: ignore[union-attr]
+
+    assert payload["custom_fields"] == [
+        {
+            "key": "customField1",
+            "name": None,
+            "type": None,
+            "value": "Execution",
+            "value_ids": [22],
+        },
+        {"key": "customField3", "name": None, "type": None, "value": 125000.5, "value_ids": None},
+    ]
+    assert "get_project" in payload["notes"][0]
+    assert schema.call_count == 0
 
 
 async def test_the_attachment_resource_returns_bytes_with_the_real_mime_type(

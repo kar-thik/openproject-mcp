@@ -279,7 +279,8 @@ PROJECT_SCHEMA_PATH = "projects/schema"
 #: Error wording for project-attribute writes (the defaults describe work packages).
 _ATTRIBUTE_SCOPE = "projects"
 _ATTRIBUTE_SCHEMA_HINT = (
-    "These are the project attributes this account may see; an administrator defines them."
+    "Only attributes this account may see and that are enabled for the project (Project "
+    "settings > Project attributes) can be written."
 )
 
 
