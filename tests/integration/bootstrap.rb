@@ -27,6 +27,14 @@ project_field = ProjectCustomField.create!(**project_field_attrs)
 if defined?(ProjectCustomFieldProjectMapping)
   ProjectCustomFieldProjectMapping.find_or_create_by!(project_id: project.id, custom_field_id: project_field.id)
 end
+# A multi-value list attribute, to check how clearing one behaves on the wire.
+multi_field = ProjectCustomField.create!(
+  **project_field_attrs, name: "Smoke tags", field_format: "list", multi_value: true,
+  possible_values: %w[Red Blue]
+)
+if defined?(ProjectCustomFieldProjectMapping)
+  ProjectCustomFieldProjectMapping.find_or_create_by!(project_id: project.id, custom_field_id: multi_field.id)
+end
 versions = ["Smoke release A", "Smoke release B"].map do |name|
   Version.create!(project: project, name: name).id
 end
@@ -43,6 +51,7 @@ puts "MCP_SMOKE_FIXTURE=" + {
   project_id: project.id, type_id: type.id, version_ids: versions,
   custom_field: "customField#{field.id}", admin_token: admin_token,
   project_attribute: "customField#{project_field.id}",
+  project_multi_attribute: "customField#{multi_field.id}",
   multiple_versions: !!(defined?(Setting::WorkPackageMultipleVersions) && Setting::WorkPackageMultipleVersions.active?),
   outsider_token: outsider_token, core_version: OpenProject::VERSION.to_s
 }.to_json

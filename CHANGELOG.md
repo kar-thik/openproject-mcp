@@ -21,6 +21,14 @@ PATCH releases are fixes and strictly additive changes only.
   `openproject://project/{identifier}` resource carries the values too, without
   names. `list_projects` is unchanged.
 
+### Fixed
+
+- `custom_fields: {"<multi-value field>": []}` clears the field instead of
+  failing with an invalid-option error, on work packages and projects alike.
+  `null` clears it too, and both send an empty link array.
+- `custom_fields` naming one field twice, by wire key and by display name, is
+  rejected instead of silently writing whichever value came last.
+
 ## [0.5.1] - 2026-12-10
 
 ### Added

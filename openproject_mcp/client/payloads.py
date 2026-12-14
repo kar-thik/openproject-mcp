@@ -289,14 +289,24 @@ def custom_field_payload(
         ``(attributes, links)`` ready to be merged by :func:`build_write_payload`.
 
     Raises:
-        InputValidationError: unknown/ambiguous key, non-writable field, or an
-            option name that is not in the schema's allowed values.
+        InputValidationError: unknown/ambiguous key, two keys naming the same
+            field, non-writable field, or an option name that is not in the
+            schema's allowed values.
     """
     attributes: dict[str, Any] = {}
     links: dict[str, Any] = {}
+    seen: dict[str, str] = {}
 
     for raw_key, raw_value in values.items():
         key = resolve_custom_field_key(raw_key, schema, scope=scope, schema_hint=schema_hint)
+        if key in seen:
+            # Two spellings of one field would otherwise let the later value win silently.
+            raise InputValidationError(
+                f"custom_fields names {key} twice: {seen[key]!r} and {raw_key!r} are the "
+                "same field.",
+                hint="Pass the field once, by wire key or by display name, with a single value.",
+            )
+        seen[key] = raw_key
         entry = schema[key]
         if entry.get("writable") is False:
             raise InputValidationError(
@@ -309,9 +319,14 @@ def custom_field_payload(
 
         if resource is not None:
             if _is_multi_value(type_name):
-                items: Sequence[Any] = as_array(raw_value) or [raw_value]
+                # null and [] both clear a multi-value field; the wire form is an empty
+                # array of links, never ``[{"href": null}]``.
+                array = as_array(raw_value)
+                items: Sequence[Any] = array if array is not None else [raw_value]
                 links[key] = [
-                    _resolve_option(item, entry, raw_key, resource, options_hint) for item in items
+                    _resolve_option(item, entry, raw_key, resource, options_hint)
+                    for item in items
+                    if item is not None
                 ]
             else:
                 links[key] = _resolve_option(raw_value, entry, raw_key, resource, options_hint)
