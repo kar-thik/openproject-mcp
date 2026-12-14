@@ -85,6 +85,78 @@ PROJECT_UPDATE_FORM: dict[str, Any] = {
     "_links": {"self": {"href": f"/api/v3/projects/{PROJECT_ID}/form"}},
 }
 
+# --- project attributes (project custom fields) ---------------------------
+
+#: The schema every project form embeds and ``/projects/schema`` serves: one
+#: attribute of each write shape (list link, user link, plain date, plain float)
+#: plus a read-only one.
+PROJECT_SCHEMA: dict[str, Any] = {
+    "_type": "Schema",
+    "name": {"type": "String", "name": "Name", "required": True, "writable": True},
+    "customField1": {
+        "type": "CustomOption",
+        "name": "Project phase",
+        "required": False,
+        "writable": True,
+        "_links": {
+            "allowedValues": [
+                {"href": "/api/v3/custom_options/21", "title": "Planning"},
+                {"href": "/api/v3/custom_options/22", "title": "Execution"},
+            ]
+        },
+    },
+    "customField2": {"type": "Date", "name": "End date", "required": False, "writable": True},
+    "customField3": {"type": "Float", "name": "Budget", "required": False, "writable": True},
+    "customField4": {
+        "type": "User",
+        "name": "Project lead",
+        "required": False,
+        "writable": True,
+        "_links": {"allowedValues": {"href": "/api/v3/principals?filters=%5B%5D"}},
+    },
+    "customField5": {"type": "String", "name": "Cost centre", "required": False, "writable": False},
+}
+
+#: A project with four attributes filled in and one (the date) left empty.
+PROJECT_WITH_ATTRIBUTES: dict[str, Any] = {
+    **CREATED_PROJECT,
+    "customField2": None,
+    "customField3": 125000.5,
+    "customField5": "CC-104",
+    "_links": {
+        **CREATED_PROJECT["_links"],
+        "schema": {"href": "/api/v3/workspaces/schema"},
+        "customField1": {"href": "/api/v3/custom_options/22", "title": "Execution"},
+        "customField4": {"href": "/api/v3/users/12", "title": "Grace Hopper"},
+    },
+}
+
+PROJECT_FORM_WITH_SCHEMA: dict[str, Any] = {
+    "_type": "Form",
+    "_embedded": {
+        "payload": {"name": "Apollo migration", "identifier": "apollo-migration"},
+        "schema": PROJECT_SCHEMA,
+        "validationErrors": {},
+    },
+    "_links": {"self": {"href": "/api/v3/projects/form"}},
+}
+
+PROJECT_FORM_ATTRIBUTE_REJECTED: dict[str, Any] = {
+    "_type": "Form",
+    "_embedded": {
+        "payload": {},
+        "schema": PROJECT_SCHEMA,
+        "validationErrors": {
+            "customField1": {
+                "_type": "Error",
+                "errorIdentifier": "urn:openproject-org:api:v3:errors:PropertyConstraintViolation",
+                "message": "Project phase is not set to one of the allowed values.",
+                "_embedded": {"details": {"attribute": "customField1"}},
+            }
+        },
+    },
+}
+
 PROJECT_FORM_IDENTIFIER_TAKEN: dict[str, Any] = {
     "_type": "Form",
     "_embedded": {

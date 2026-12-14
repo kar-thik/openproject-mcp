@@ -77,6 +77,76 @@ async def test_instance_and_custom_field_roundtrip(
     assert any(f["value"] == "updated" for f in updated["custom_fields"])
 
 
+async def test_project_attribute_roundtrip(live: tuple[Client[Any], dict[str, Any]]) -> None:
+    client, fixture = live
+    key = fixture["project_attribute"]
+    project = fixture["project_id"]
+
+    def attribute(result: dict[str, Any]) -> dict[str, Any] | None:
+        return next((f for f in result["custom_fields"] if f["key"] == key), None)
+
+    by_key = await call(
+        client, "update_project", {"id_or_identifier": project, "custom_fields": {key: "by key"}}
+    )
+    assert attribute(by_key) == {
+        "key": key,
+        "name": "Smoke attribute",
+        "type": "string",
+        "value": "by key",
+        "value_ids": None,
+    }
+    await call(
+        client,
+        "update_project",
+        {"id_or_identifier": project, "custom_fields": {"Smoke attribute": "by name"}},
+    )
+    # A plain read resolves the name from the project's schema link, not from a form.
+    read = await call(client, "get_project", {"id_or_identifier": project})
+    assert attribute(read) == {
+        "key": key,
+        "name": "Smoke attribute",
+        "type": "string",
+        "value": "by name",
+        "value_ids": None,
+    }
+    unknown = await client.call_tool(
+        "update_project",
+        {"id_or_identifier": project, "custom_fields": {"No such attribute": "x"}},
+        raise_on_error=False,
+    )
+    assert unknown.is_error
+    assert f"{key} (Smoke attribute)" in unknown.content[0].text
+    cleared = await call(
+        client, "update_project", {"id_or_identifier": project, "custom_fields": {key: None}}
+    )
+    assert attribute(cleared) is None
+
+
+@pytest.mark.parametrize("cleared", [[], None])
+async def test_multi_value_project_attribute_is_set_and_cleared(
+    live: tuple[Client[Any], dict[str, Any]], cleared: Any
+) -> None:
+    client, fixture = live
+    key = fixture["project_multi_attribute"]
+    project = fixture["project_id"]
+
+    def values(result: dict[str, Any]) -> list[str] | None:
+        return next((f["value"] for f in result["custom_fields"] if f["key"] == key), None)
+
+    filled = await call(
+        client,
+        "update_project",
+        {"id_or_identifier": project, "custom_fields": {"Smoke tags": ["Red", "Blue"]}},
+    )
+    assert sorted(values(filled) or []) == ["Blue", "Red"]
+    await call(
+        client, "update_project", {"id_or_identifier": project, "custom_fields": {key: cleared}}
+    )
+    # Read back separately: the clear must have been stored, not just echoed.
+    read = await call(client, "get_project", {"id_or_identifier": project})
+    assert values(read) is None
+
+
 async def test_version_assignment_and_clearing(live: tuple[Client[Any], dict[str, Any]]) -> None:
     client, fixture = live
     versions = fixture["version_ids"]

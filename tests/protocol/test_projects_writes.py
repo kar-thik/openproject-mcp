@@ -23,10 +23,14 @@ from tests.fixtures.projects_versions_payloads import (
     PROJECT_CONFLICT,
     PROJECT_CREATE_VALIDATION_ERROR,
     PROJECT_FORM,
+    PROJECT_FORM_ATTRIBUTE_REJECTED,
     PROJECT_FORM_IDENTIFIER_TAKEN,
+    PROJECT_FORM_WITH_SCHEMA,
     PROJECT_ID,
     PROJECT_NOT_FOUND,
+    PROJECT_SCHEMA,
     PROJECT_UPDATE_FORM,
+    PROJECT_WITH_ATTRIBUTES,
     UPDATED_PROJECT,
 )
 
@@ -64,6 +68,7 @@ async def test_the_three_write_tools_are_registered_with_honest_annotations(
         "parent_id",
         "public",
         "status_code",
+        "custom_fields",
     }
     assert creating.input_schema["properties"]["status_code"]["anyOf"][0]["enum"] == [
         "on_track",
@@ -86,6 +91,7 @@ async def test_the_three_write_tools_are_registered_with_honest_annotations(
         "active",
         "status_code",
         "status_explanation",
+        "custom_fields",
     }
 
     deleting = tools["delete_project"]
@@ -387,3 +393,260 @@ async def test_delete_project_reports_an_unknown_project_as_not_found(
     assert error["type"] == "not_found"
     assert error["http_status"] == 404
     assert "numeric id 999" in error["hint"]
+
+
+# --- project attributes (project custom fields) ---------------------------
+
+ATTRIBUTES_READ = [
+    {
+        "key": "customField1",
+        "name": "Project phase",
+        "type": "list",
+        "value": "Execution",
+        "value_ids": [22],
+    },
+    {
+        "key": "customField3",
+        "name": "Budget",
+        "type": "float",
+        "value": 125000.5,
+        "value_ids": None,
+    },
+    {
+        "key": "customField4",
+        "name": "Project lead",
+        "type": "user",
+        "value": "Grace Hopper",
+        "value_ids": [12],
+    },
+    {
+        "key": "customField5",
+        "name": "Cost centre",
+        "type": "string",
+        "value": "CC-104",
+        "value_ids": None,
+    },
+]
+
+
+async def test_get_project_returns_project_attributes_in_the_canonical_shape(
+    mcp_client: Client[Any], mock_api: respx.MockRouter
+) -> None:
+    mock_api.get(PROJECT_PATH).mock(return_value=httpx.Response(200, json=PROJECT_WITH_ATTRIBUTES))
+    # The schema is read from the project's own link, not a hard-coded path.
+    schema = mock_api.get("workspaces/schema").mock(
+        return_value=httpx.Response(200, json=PROJECT_SCHEMA)
+    )
+
+    result = await mcp_client.call_tool("get_project", {"id_or_identifier": PROJECT_ID})
+    again = await mcp_client.call_tool("get_project", {"id_or_identifier": PROJECT_ID})
+
+    assert result.structured_content is not None
+    # The empty date attribute is left out; only attributes with a value come back.
+    assert result.structured_content["custom_fields"] == ATTRIBUTES_READ
+    assert result.structured_content["notes"] is None
+    assert again.structured_content is not None
+    assert again.structured_content["custom_fields"] == ATTRIBUTES_READ
+    assert schema.call_count == 1  # cached
+
+
+async def test_get_project_without_a_schema_link_falls_back_to_projects_schema(
+    mcp_client: Client[Any], mock_api: respx.MockRouter
+) -> None:
+    project = {
+        **PROJECT_WITH_ATTRIBUTES,
+        "_links": {k: v for k, v in PROJECT_WITH_ATTRIBUTES["_links"].items() if k != "schema"},
+    }
+    mock_api.get(PROJECT_PATH).mock(return_value=httpx.Response(200, json=project))
+    schema = mock_api.get("projects/schema").mock(
+        return_value=httpx.Response(200, json=PROJECT_SCHEMA)
+    )
+
+    result = await mcp_client.call_tool("get_project", {"id_or_identifier": PROJECT_ID})
+
+    assert result.structured_content is not None
+    assert result.structured_content["custom_fields"] == ATTRIBUTES_READ
+    assert schema.call_count == 1
+
+
+async def test_get_project_keeps_attribute_values_when_the_schema_is_unreadable(
+    mcp_client: Client[Any], mock_api: respx.MockRouter
+) -> None:
+    mock_api.get(PROJECT_PATH).mock(return_value=httpx.Response(200, json=PROJECT_WITH_ATTRIBUTES))
+    mock_api.get("workspaces/schema").mock(return_value=httpx.Response(404, json=PROJECT_NOT_FOUND))
+
+    result = await mcp_client.call_tool("get_project", {"id_or_identifier": PROJECT_ID})
+
+    structured = result.structured_content
+    assert structured is not None
+    assert [(f["key"], f["name"], f["value"]) for f in structured["custom_fields"]] == [
+        ("customField1", None, "Execution"),
+        ("customField3", None, 125000.5),
+        ("customField4", None, "Grace Hopper"),
+        ("customField5", None, "CC-104"),
+    ]
+    assert "project-attribute names and types unavailable" in structured["notes"][0]
+
+
+async def test_get_project_without_attributes_never_requests_the_schema(
+    mcp_client: Client[Any], mock_api: respx.MockRouter
+) -> None:
+    mock_api.get(PROJECT_PATH).mock(return_value=httpx.Response(200, json=CREATED_PROJECT))
+    schema = mock_api.get("projects/schema").mock(
+        return_value=httpx.Response(200, json=PROJECT_SCHEMA)
+    )
+
+    result = await mcp_client.call_tool("get_project", {"id_or_identifier": PROJECT_ID})
+
+    assert result.structured_content is not None
+    assert result.structured_content["custom_fields"] == []
+    assert schema.call_count == 0
+
+
+async def test_update_project_writes_attributes_by_name_and_by_key(
+    mcp_client: Client[Any], mock_api: respx.MockRouter
+) -> None:
+    form = mock_api.post(f"{PROJECT_PATH}/form").mock(
+        return_value=httpx.Response(200, json=PROJECT_FORM_WITH_SCHEMA)
+    )
+    patch = mock_api.patch(PROJECT_PATH).mock(
+        return_value=httpx.Response(200, json=PROJECT_WITH_ATTRIBUTES)
+    )
+    schema = mock_api.get("workspaces/schema").mock(
+        return_value=httpx.Response(200, json=PROJECT_SCHEMA)
+    )
+
+    result = await mcp_client.call_tool(
+        "update_project",
+        {
+            "id_or_identifier": PROJECT_ID,
+            "custom_fields": {
+                "project phase": "Execution",  # list option by name, key case-insensitive
+                "customField2": None,  # clear a plain value
+                "Budget": 125000.5,
+                "Project lead": 12,  # user by id
+            },
+        },
+    )
+
+    expected = {
+        "customField2": None,
+        "customField3": 125000.5,
+        "_links": {
+            "customField1": {"href": "/api/v3/custom_options/22"},
+            "customField4": {"href": "/api/v3/users/12"},
+        },
+    }
+    # First form call fetches the schema; the second validates the complete payload.
+    assert form.call_count == 2
+    assert body_of(form, 0) == {}
+    assert body_of(form, 1) == expected
+    assert body_of(patch) == expected
+    # The form's schema names the attributes in the result — no extra schema request.
+    assert schema.call_count == 0
+    assert result.structured_content is not None
+    assert result.structured_content["custom_fields"] == ATTRIBUTES_READ
+
+
+async def test_update_project_rejects_an_unknown_attribute_listing_the_valid_ones(
+    mcp_client: Client[Any], mock_api: respx.MockRouter
+) -> None:
+    mock_api.post(f"{PROJECT_PATH}/form").mock(
+        return_value=httpx.Response(200, json=PROJECT_FORM_WITH_SCHEMA)
+    )
+    patch = mock_api.patch(PROJECT_PATH).mock(
+        return_value=httpx.Response(200, json=PROJECT_WITH_ATTRIBUTES)
+    )
+
+    result = await mcp_client.call_tool(
+        "update_project",
+        {"id_or_identifier": PROJECT_ID, "custom_fields": {"Sponsor": "Ada"}},
+        raise_on_error=False,
+    )
+
+    error = error_of(result)
+    assert error["type"] == "invalid_input"
+    assert "customField1 (Project phase)" in error["hint"]
+    assert "customField4 (Project lead)" in error["hint"]
+    assert "get_work_package_schema" not in error["hint"]
+    assert patch.call_count == 0
+
+
+async def test_update_project_rejects_an_unknown_list_option_and_a_read_only_attribute(
+    mcp_client: Client[Any], mock_api: respx.MockRouter
+) -> None:
+    mock_api.post(f"{PROJECT_PATH}/form").mock(
+        return_value=httpx.Response(200, json=PROJECT_FORM_WITH_SCHEMA)
+    )
+
+    option = await mcp_client.call_tool(
+        "update_project",
+        {"id_or_identifier": PROJECT_ID, "custom_fields": {"Project phase": "Closing"}},
+        raise_on_error=False,
+    )
+    option_error = error_of(option)
+    assert option_error["type"] == "invalid_input"
+    assert "Planning, Execution" in option_error["hint"]
+    assert "get_work_package_schema" not in option_error["hint"]
+
+    read_only = await mcp_client.call_tool(
+        "update_project",
+        {"id_or_identifier": PROJECT_ID, "custom_fields": {"Cost centre": "CC-9"}},
+        raise_on_error=False,
+    )
+    assert "not writable" in error_of(read_only)["message"]
+
+
+async def test_update_project_surfaces_a_form_rejection_of_an_attribute_and_never_commits(
+    mcp_client: Client[Any], mock_api: respx.MockRouter
+) -> None:
+    mock_api.post(f"{PROJECT_PATH}/form").mock(
+        side_effect=[
+            httpx.Response(200, json=PROJECT_FORM_WITH_SCHEMA),
+            httpx.Response(200, json=PROJECT_FORM_ATTRIBUTE_REJECTED),
+        ]
+    )
+    patch = mock_api.patch(PROJECT_PATH).mock(
+        return_value=httpx.Response(200, json=PROJECT_WITH_ATTRIBUTES)
+    )
+
+    result = await mcp_client.call_tool(
+        "update_project",
+        {"id_or_identifier": PROJECT_ID, "custom_fields": {"customField1": 99}},
+        raise_on_error=False,
+    )
+
+    error = error_of(result)
+    assert error["type"] == "validation_failed"
+    assert error["violations"][0]["attribute"] == "customField1"
+    assert "Allowed values for customField1: Planning, Execution." in error["hint"]
+    assert patch.call_count == 0
+
+
+async def test_create_project_sets_attributes_alongside_the_core_fields(
+    mcp_client: Client[Any], mock_api: respx.MockRouter
+) -> None:
+    form = mock_api.post("projects/form").mock(
+        return_value=httpx.Response(200, json=PROJECT_FORM_WITH_SCHEMA)
+    )
+    create = mock_api.post("projects").mock(
+        return_value=httpx.Response(201, json=PROJECT_WITH_ATTRIBUTES)
+    )
+
+    result = await mcp_client.call_tool(
+        "create_project",
+        {
+            "name": "Apollo migration",
+            "custom_fields": {"End date": "2027-01-31", "Project phase": 21},
+        },
+    )
+
+    assert form.call_count == 2
+    assert body_of(form, 0) == {"name": "Apollo migration"}
+    sent = body_of(create)
+    assert sent["name"] == "Apollo migration"
+    assert sent["identifier"] == "apollo-migration"  # the form-derived identifier survives
+    assert sent["customField2"] == "2027-01-31"
+    assert sent["_links"]["customField1"] == {"href": "/api/v3/custom_options/21"}
+    assert result.structured_content is not None
+    assert result.structured_content["custom_fields"] == ATTRIBUTES_READ

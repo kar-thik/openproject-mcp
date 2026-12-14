@@ -77,14 +77,13 @@ from openproject_mcp.client.payloads import (
     link,
 )
 from openproject_mcp.projections import (
-    CustomFieldValue,
     ListEnvelope,
     Ref,
     RelationRow,
     TruncatedList,
     WorkPackageDetail,
     WorkPackageRow,
-    custom_field_type_name,
+    custom_field_values,
 )
 from openproject_mcp.tools import _forms, _shared
 
@@ -248,67 +247,8 @@ def _links_of(payload: Mapping[str, Any] | None) -> Mapping[str, Any]:
 # --- projections ----------------------------------------------------------
 
 
-def _is_custom_field_key(key: str) -> bool:
-    # Strictly customField<digits>: OpenProject also ships a plural
-    # ``_links.customFields`` settings link on work packages, which is not a field.
-    digits = key[len("customField") :]
-    return key.startswith("customField") and digits.isdigit()
-
-
-def _custom_field_order(key: str) -> tuple[int, str]:
-    digits = key[len("customField") :]
-    return (int(digits), key) if digits.isdigit() else (10**9, key)
-
-
-def _custom_fields(
-    payload: Mapping[str, Any], schema: Mapping[str, Any] | None
-) -> list[CustomFieldValue]:
-    """Canonical custom-field read shape (SPEC §6.2.1).
-
-    Only fields that actually carry a value are returned — empty custom fields
-    would otherwise cost tokens on every read; ``get_work_package_schema`` is
-    the place to see the full field list.
-    """
-    links = _links_of(payload)
-    link_keys = {key for key in links if _is_custom_field_key(key)}
-    attribute_keys = {key for key in payload if _is_custom_field_key(key)}
-
-    values: list[CustomFieldValue] = []
-    for key in sorted(attribute_keys | link_keys, key=_custom_field_order):
-        entry = hal.as_object(schema.get(key)) if schema is not None else None
-        name = entry.get("name") if entry is not None else None
-
-        value: Any = None
-        value_ids: list[int | str] | None = None
-
-        if key in link_keys:
-            raw_link = links[key]
-            if hal.as_object(raw_link) is None and hal.as_array(raw_link) is not None:
-                resolved = hal.refs(payload, key)
-                if resolved:
-                    value = [item.name for item in resolved]
-                    value_ids = [item.id for item in resolved if item.id is not None]
-            else:
-                single = hal.ref(payload, key)
-                if single is not None:
-                    value = single.name
-                    value_ids = [single.id] if single.id is not None else None
-        else:
-            raw = payload.get(key)
-            value = hal.formattable(raw) if hal.as_object(raw) is not None else raw
-
-        if value is None and not value_ids:
-            continue
-        values.append(
-            CustomFieldValue(
-                key=key,
-                name=name if isinstance(name, str) else None,
-                type=custom_field_type_name(entry.get("type")) if entry is not None else None,
-                value=value,
-                value_ids=value_ids or None,
-            )
-        )
-    return values
+#: The canonical custom-field read projection, shared with project attributes.
+_custom_fields = custom_field_values
 
 
 def _availability(payload: Mapping[str, Any]) -> dict[str, bool]:

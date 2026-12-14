@@ -17,6 +17,24 @@ project.save!
 field = WorkPackageCustomField.create!(name: "Smoke marker", field_format: "string", is_for_all: true)
 type.custom_fields << field
 project.work_package_custom_fields << field unless project.work_package_custom_fields.include?(field)
+# A project attribute (project custom field), enabled for the smoke project.
+project_field_attrs = { name: "Smoke attribute", field_format: "string" }
+if defined?(ProjectCustomFieldSection)
+  section = ProjectCustomFieldSection.first || ProjectCustomFieldSection.create!(name: "Smoke section")
+  project_field_attrs[:custom_field_section_id] = section.id
+end
+project_field = ProjectCustomField.create!(**project_field_attrs)
+if defined?(ProjectCustomFieldProjectMapping)
+  ProjectCustomFieldProjectMapping.find_or_create_by!(project_id: project.id, custom_field_id: project_field.id)
+end
+# A multi-value list attribute, to check how clearing one behaves on the wire.
+multi_field = ProjectCustomField.create!(
+  **project_field_attrs, name: "Smoke tags", field_format: "list", multi_value: true,
+  possible_values: %w[Red Blue]
+)
+if defined?(ProjectCustomFieldProjectMapping)
+  ProjectCustomFieldProjectMapping.find_or_create_by!(project_id: project.id, custom_field_id: multi_field.id)
+end
 versions = ["Smoke release A", "Smoke release B"].map do |name|
   Version.create!(project: project, name: name).id
 end
@@ -32,6 +50,8 @@ outsider_token = api_token_for(outsider)
 puts "MCP_SMOKE_FIXTURE=" + {
   project_id: project.id, type_id: type.id, version_ids: versions,
   custom_field: "customField#{field.id}", admin_token: admin_token,
+  project_attribute: "customField#{project_field.id}",
+  project_multi_attribute: "customField#{multi_field.id}",
   multiple_versions: !!(defined?(Setting::WorkPackageMultipleVersions) && Setting::WorkPackageMultipleVersions.active?),
   outsider_token: outsider_token, core_version: OpenProject::VERSION.to_s
 }.to_json

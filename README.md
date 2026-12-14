@@ -434,7 +434,7 @@ updates. `unknown` means the write may have committed before the response was lo
 | `list_projects` | Read | List projects, filtered server-side, one page at a time. |
 | `get_project` | Read | Read one project in full. |
 | `create_project` | Write | Create a project, validated through OpenProject's own form endpoint first. |
-| `update_project` | Write | Change a project's name, description, visibility, parent, status or archived state. |
+| `update_project` | Write | Change a project's name, description, visibility, parent, status, archived state or project attributes. |
 | `delete_project` | Write (destructive) | Schedule the permanent deletion of a project and everything inside it. |
 | `copy_project` | Write | Copy a project — its settings, and optionally its work packages — into a new one. |
 | `get_job_status` | Read | Check whether a background job (a project copy, a scheduled deletion) has finished. |

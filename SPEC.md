@@ -335,8 +335,8 @@ Attachment ids are produced by `list_attachments` and `get_work_package(include=
 |---|---|---|---|
 | 🔍 `list_projects` | `search?, active=true, parent_id?, favorites_only?, sort_by?, page, page_size` | `GET /projects` (paginated; `name_and_identifier`/`typeahead` filters) | 1 |
 | 🔍 `get_project` | `id_or_identifier` | `GET /projects/{id}` | 1 |
-| ✏️ `create_project` | `name, identifier?, description?, parent_id?, public?, status_code?` | form → `POST /projects` | 2 |
-| ✏️ `update_project` | `id, …, status_code?, status_explanation?` | form → `PATCH /projects/{id}` | 2 |
+| ✏️ `create_project` | `name, identifier?, description?, parent_id?, public?, status_code?, custom_fields?` | form → `POST /projects` | 2 |
+| ✏️ `update_project` | `id, …, status_code?, status_explanation?, custom_fields?` | form → `PATCH /projects/{id}` | 2 |
 | 🗑 `delete_project` | `id, confirm` | `DELETE /projects/{id}` — **async** (deletion is scheduled; tool returns the scheduled state, not "gone") | 2 |
 | ✏️ `copy_project` | `id, new_name, …` | `POST /projects/{id}/copy` → async job | 3 |
 | 🔍 `get_job_status` | `job_id` | `GET /job_statuses/{uuid}` — poll copy/export/delete jobs | 3 |
@@ -345,6 +345,8 @@ Attachment ids are produced by `list_attachments` and `get_work_package(include=
 | 🔍 `get_project_phase` | `phase_id` (from a work package's `project_phase` ref — no phases index exists) | `GET /project_phases/{id}` (≥ 16.1) | 3 |
 
 `status_code` enum: `on_track, at_risk, off_track, not_started, finished, discontinued` — written via the `status` link (fixing the old free-string that silently failed).
+
+**Project attributes** (project custom fields) use the §6.2.1 canonical shape in both directions. `get_project`, `create_project` and `update_project` return `custom_fields: [{key, name, type, value, value_ids}]` for the attributes that carry a value; names and types come from the project's `_links.schema` (falling back to `/projects/schema`), requested only when a value is present, cached, and degrading to a note when unreadable. `create_project` and `update_project` accept `custom_fields: {"<key or exact name>": <value>}`, resolved against the schema the project form embeds — so a write costs one extra form call, and an unknown key fails listing the valid ones. `null` clears a value. `list_projects` rows do not carry attributes, and filtering by attribute is not offered yet.
 
 ### 6.7 Saved queries (Ph2: 2 · Ph3: 1)
 

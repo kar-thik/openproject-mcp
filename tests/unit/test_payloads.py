@@ -123,6 +123,35 @@ def test_clearing_a_link_custom_field() -> None:
     assert links == {"customField12": {"href": None}}
 
 
+@pytest.mark.parametrize("cleared", [[], None, [None]])
+def test_clearing_a_multi_value_custom_field_sends_an_empty_link_array(cleared: object) -> None:
+    attributes, links = custom_field_payload({"Reviewers": cleared}, WORK_PACKAGE_SCHEMA)
+    assert attributes == {}
+    assert links == {"customField9": []}
+
+
+def test_a_single_value_for_a_multi_value_custom_field_is_wrapped() -> None:
+    _, links = custom_field_payload({"Reviewers": 13}, WORK_PACKAGE_SCHEMA)
+    assert links == {"customField9": [{"href": "/api/v3/users/13"}]}
+
+
+@pytest.mark.parametrize(
+    "values",
+    [
+        {"Ticket URL": "https://x/1", "customField7": "https://x/2"},
+        {"customField7": "https://x/1", "ticket url": "https://x/1"},
+        {"Severity": "High", "customField12": 5},
+    ],
+)
+def test_two_keys_for_the_same_custom_field_are_rejected(values: dict[str, object]) -> None:
+    with pytest.raises(InputValidationError) as excinfo:
+        custom_field_payload(values, WORK_PACKAGE_SCHEMA)
+    message = str(excinfo.value)
+    assert "same field" in message
+    first, second = values
+    assert repr(first) in message and repr(second) in message
+
+
 def test_unknown_option_lists_allowed_values() -> None:
     with pytest.raises(InputValidationError) as excinfo:
         custom_field_payload({"Severity": "Catastrophic"}, WORK_PACKAGE_SCHEMA)
