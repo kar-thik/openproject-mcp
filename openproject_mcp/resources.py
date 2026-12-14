@@ -53,7 +53,12 @@ from openproject_mcp.client.errors import (
     NetworkError,
     OpenProjectError,
 )
-from openproject_mcp.projections import Ref, WorkPackageDetail, WorkPackageRow
+from openproject_mcp.projections import (
+    Ref,
+    WorkPackageDetail,
+    WorkPackageRow,
+    custom_field_values,
+)
 from openproject_mcp.tools import _shared
 from openproject_mcp.tools.attachments import (
     DOWNLOAD_CHUNK_BYTES,
@@ -90,6 +95,11 @@ JSON_MIME_TYPE = "application/json"
 CUSTOM_FIELDS_NOTE = (
     "custom fields are not resolved in the resource projection (their names and types need a "
     "second schema request); read them with get_work_package(id=...)"
+)
+
+PROJECT_ATTRIBUTES_NOTE = (
+    "project attributes carry no name or type in the resource projection (those need a second "
+    "schema request); read them with get_project(id_or_identifier=...)"
 )
 
 
@@ -157,6 +167,7 @@ def _status_code(payload: dict[str, Any]) -> str | None:
 
 def _project_detail(payload: dict[str, Any]) -> ProjectDetail:
     identifier = payload.get("identifier")
+    attributes = custom_field_values(payload, None)
     return ProjectDetail(
         id=hal.self_id(payload),
         identifier=identifier if isinstance(identifier, str) else None,
@@ -169,6 +180,8 @@ def _project_detail(payload: dict[str, Any]) -> ProjectDetail:
         status_explanation=hal.formattable(payload.get("statusExplanation")),
         created_at=payload.get("createdAt"),
         updated_at=payload.get("updatedAt"),
+        custom_fields=attributes,
+        notes=[PROJECT_ATTRIBUTES_NOTE] if attributes else None,
     )
 
 

@@ -36,6 +36,7 @@ __all__ = [
     "WorkPackageDetail",
     "WorkPackageRow",
     "custom_field_type_name",
+    "custom_field_values",
 ]
 
 #: Schema type → the one vocabulary custom-field types are surfaced in. Both
@@ -164,6 +165,72 @@ class CustomFieldValue(BaseModel):
     value_ids: list[int | str] | None = Field(
         default=None, description="Ids for list/user/version custom fields."
     )
+
+
+def _is_custom_field_key(key: str) -> bool:
+    # Strictly customField<digits>: OpenProject also ships a plural
+    # ``_links.customFields`` settings link on work packages, which is not a field.
+    digits = key[len("customField") :]
+    return key.startswith("customField") and digits.isdigit()
+
+
+def _custom_field_order(key: str) -> tuple[int, str]:
+    digits = key[len("customField") :]
+    return (int(digits), key) if digits.isdigit() else (10**9, key)
+
+
+def custom_field_values(
+    payload: Mapping[str, Any], schema: Mapping[str, Any] | None
+) -> list[CustomFieldValue]:
+    """Canonical custom-field read shape (SPEC §6.2.1).
+
+    Shared by work packages and projects (project attributes are custom fields
+    on the project resource). Only fields that actually carry a value are
+    returned — empty custom fields would otherwise cost tokens on every read.
+    Without a ``schema`` the values still come back, just without ``name`` and
+    ``type``.
+    """
+    raw_links = hal.as_object(payload.get("_links"))
+    links: Mapping[str, Any] = raw_links if raw_links is not None else {}
+    link_keys = {key for key in links if _is_custom_field_key(key)}
+    attribute_keys = {key for key in payload if _is_custom_field_key(key)}
+
+    values: list[CustomFieldValue] = []
+    for key in sorted(attribute_keys | link_keys, key=_custom_field_order):
+        entry = hal.as_object(schema.get(key)) if schema is not None else None
+        name = entry.get("name") if entry is not None else None
+
+        value: Any = None
+        value_ids: list[int | str] | None = None
+
+        if key in link_keys:
+            raw_link = links[key]
+            if hal.as_object(raw_link) is None and hal.as_array(raw_link) is not None:
+                resolved = hal.refs(payload, key)
+                if resolved:
+                    value = [item.name for item in resolved]
+                    value_ids = [item.id for item in resolved if item.id is not None]
+            else:
+                single = hal.ref(payload, key)
+                if single is not None:
+                    value = single.name
+                    value_ids = [single.id] if single.id is not None else None
+        else:
+            raw = payload.get(key)
+            value = hal.formattable(raw) if hal.as_object(raw) is not None else raw
+
+        if value is None and not value_ids:
+            continue
+        values.append(
+            CustomFieldValue(
+                key=key,
+                name=name if isinstance(name, str) else None,
+                type=custom_field_type_name(entry.get("type")) if entry is not None else None,
+                value=value,
+                value_ids=value_ids or None,
+            )
+        )
+    return values
 
 
 class WorkPackageRow(BaseModel):

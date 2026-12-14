@@ -10,6 +10,17 @@ PATCH releases are fixes and strictly additive changes only.
 
 ## [Unreleased]
 
+### Added
+
+- Project attributes (project custom fields) are readable and writable (#50).
+  `get_project` returns the attributes that carry a value as `custom_fields`,
+  in the shape work packages already use: `{key, name, type, value, value_ids}`.
+  `create_project` and `update_project` accept `custom_fields` keyed by wire
+  key or display name; list attributes take option ids or names, `null` clears
+  a value, and an unknown key fails listing the valid ones. The
+  `openproject://project/{identifier}` resource carries the values too, without
+  names. `list_projects` is unchanged.
+
 ## [0.5.1] - 2026-12-10
 
 ### Added

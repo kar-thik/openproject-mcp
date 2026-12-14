@@ -41,6 +41,7 @@ from openproject_mcp.client import hal
 from openproject_mcp.client.errors import (
     InputValidationError,
     NotFoundError,
+    OpenProjectError,
     ValidationFailedError,
 )
 from openproject_mcp.client.filters import (
@@ -53,8 +54,13 @@ from openproject_mcp.client.filters import (
     query_params,
     register_filter_type,
 )
-from openproject_mcp.client.payloads import build_write_payload, formattable_field, link
-from openproject_mcp.projections import ListEnvelope, Ref
+from openproject_mcp.client.payloads import (
+    build_write_payload,
+    custom_field_payload,
+    formattable_field,
+    link,
+)
+from openproject_mcp.projections import CustomFieldValue, ListEnvelope, Ref, custom_field_values
 from openproject_mcp.tools import _forms
 from openproject_mcp.tools._shared import (
     DESTRUCTIVE,
@@ -62,6 +68,7 @@ from openproject_mcp.tools._shared import (
     GROUP_PROJECTS,
     READ,
     WRITE,
+    ToolContext,
     collect_all,
     destructive_annotations,
     envelope_from_collection,
@@ -162,6 +169,15 @@ class ProjectDetail(ProjectRow):
     )
     created_at: str | None = Field(default=None, description="ISO 8601 UTC timestamp.")
     updated_at: str | None = Field(default=None, description="ISO 8601 UTC timestamp.")
+    custom_fields: list[CustomFieldValue] = Field(
+        default_factory=list[CustomFieldValue],
+        description=(
+            "Project attributes (project custom fields) that carry a value, in the same shape "
+            "as work-package custom fields: {key, name, type, value, value_ids}. Attributes "
+            "this account may not see are absent."
+        ),
+    )
+    notes: list[str] | None = Field(default=None, description="Degradation notes for this result.")
 
 
 class PhaseDefinitionRow(BaseModel):
@@ -238,7 +254,11 @@ def _project_row(payload: Mapping[str, Any]) -> ProjectRow:
     )
 
 
-def _project_detail(payload: Mapping[str, Any]) -> ProjectDetail:
+def _project_detail(
+    payload: Mapping[str, Any],
+    schema: Mapping[str, Any] | None = None,
+    notes: list[str] | None = None,
+) -> ProjectDetail:
     row = _project_row(payload)
     return ProjectDetail(
         **row.model_dump(),
@@ -246,6 +266,77 @@ def _project_detail(payload: Mapping[str, Any]) -> ProjectDetail:
         status_explanation=hal.formattable(payload.get("statusExplanation")),
         created_at=payload.get("createdAt"),
         updated_at=payload.get("updatedAt"),
+        custom_fields=custom_field_values(payload, schema),
+        notes=notes or None,
+    )
+
+
+# --- project attributes (project custom fields) ---------------------------
+
+#: Where the project schema lives when a project payload names no schema link.
+PROJECT_SCHEMA_PATH = "projects/schema"
+
+#: Error wording for project-attribute writes (the defaults describe work packages).
+_ATTRIBUTE_SCOPE = "projects"
+_ATTRIBUTE_SCHEMA_HINT = (
+    "These are the project attributes this account may see; an administrator defines them."
+)
+
+
+def _schema_path(payload: Mapping[str, Any]) -> str:
+    """The project's ``_links.schema`` as a client path, or the classic location.
+
+    17.x links a workspace schema; older instances link nothing and serve
+    ``/projects/schema``.
+    """
+    links = hal.as_object(payload.get("_links"))
+    entry = hal.as_object(links.get("schema")) if links is not None else None
+    href = entry.get("href") if entry is not None else None
+    if not isinstance(href, str) or not href:
+        return PROJECT_SCHEMA_PATH
+    path = href.split("?", 1)[0]
+    marker = "/api/v3/"
+    index = path.find(marker)
+    return path[index + len(marker) :] if index >= 0 else path.lstrip("/")
+
+
+async def _resolved_project_detail(
+    ctx: ToolContext,
+    payload: Mapping[str, Any],
+    schema: Mapping[str, Any] | None = None,
+) -> ProjectDetail:
+    """Project detail with attribute names and types resolved from the schema.
+
+    The schema is only requested when the project actually carries an attribute
+    value and no schema is already in hand (a write has the form's). A schema
+    that cannot be read degrades to a note; the values still come back (G5).
+    """
+    if schema is not None or not custom_field_values(payload, None):
+        return _project_detail(payload, schema)
+
+    path = _schema_path(payload)
+
+    async def fetch() -> dict[str, Any]:
+        return await ctx.client.get_json(path)
+
+    try:
+        schema = await ctx.cache.get_or_set(("json", path), fetch, scope=ctx.scope)
+    except OpenProjectError as exc:
+        note = f"project-attribute names and types unavailable: {exc.message}"
+        return _project_detail(payload, None, [note])
+    return _project_detail(payload, schema)
+
+
+def _attribute_payload(
+    custom_fields: Mapping[str, Any], form: Mapping[str, Any]
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Resolve ``custom_fields`` against the schema a project form embeds."""
+    return custom_field_payload(
+        custom_fields,
+        _forms.form_schema(form) or {},
+        scope=_ATTRIBUTE_SCOPE,
+        schema_hint=_ATTRIBUTE_SCHEMA_HINT,
+        options_hint="",
     )
 
 
@@ -390,6 +481,8 @@ def _project_form_hints(form: Mapping[str, Any], errors: Mapping[str, Any]) -> l
         )
     if "status" in errors:
         hints.append(_STATUS_CODE_HINT)
+    rejected_attributes = {key: value for key, value in errors.items() if key[:11] == "customField"}
+    hints.extend(_forms.allowed_value_hints(form, rejected_attributes))
     return hints
 
 
@@ -912,8 +1005,10 @@ def register(mcp: FastMCP) -> None:
         gave you actually resolves.
 
         Returns ``{id, identifier, name, active, public, parent, status_code,
-        workspace_type, description, status_explanation, created_at, updated_at}``. Rich
-        text comes back as markdown ``raw``; html is dropped.
+        workspace_type, description, status_explanation, created_at, updated_at,
+        custom_fields}``. Rich text comes back as markdown ``raw``; html is dropped.
+        ``custom_fields`` holds the project attributes that have a value, as
+        ``{key, name, type, value, value_ids}``.
 
         Pitfalls: ``status_code`` is one of on_track, at_risk, off_track, not_started,
         finished, discontinued — an empty ``status_code`` means the project has no status
@@ -942,7 +1037,7 @@ def register(mcp: FastMCP) -> None:
                 error_identifier=exc.error_identifier,
                 hint=_not_found_hint(key),
             ) from exc
-        return _project_detail(payload)
+        return await _resolved_project_detail(ctx, payload)
 
     @mcp.tool(
         name="create_project",
@@ -1006,6 +1101,17 @@ def register(mcp: FastMCP) -> None:
                 )
             ),
         ] = None,
+        custom_fields: Annotated[
+            dict[str, Any] | None,
+            Field(
+                description=(
+                    "Project attributes to set, keyed by wire key or display name: "
+                    "{'customField3': '2027-01-31'} or {'Project lead': 12}. List and user "
+                    "attributes take ids (list ones also option names); null clears a value. "
+                    "Unknown keys fail listing the valid ones."
+                )
+            ),
+        ] = None,
     ) -> ProjectDetail:
         """Create a project, validated through OpenProject's own form endpoint first.
 
@@ -1016,7 +1122,8 @@ def register(mcp: FastMCP) -> None:
         is used verbatim on the commit.
 
         Returns the created project: ``{id, identifier, name, active, public, parent,
-        status_code, description, status_explanation, created_at, updated_at}``. Keep the
+        status_code, description, status_explanation, created_at, updated_at,
+        custom_fields}``. Keep the
         ``id`` — every other tool's ``project_id`` accepts it, as does the ``identifier``.
 
         Pitfalls: creating projects usually requires the 'create project' permission or
@@ -1053,11 +1160,21 @@ def register(mcp: FastMCP) -> None:
 
         payload = build_write_payload(attributes, links)
         form = await ctx.client.post_json("projects/form", json=payload)
+        if custom_fields:
+            # The first form answer is only read for its schema: the attributes are resolved
+            # against it, then the complete payload is validated by a second form call.
+            cf_attributes, cf_links = _attribute_payload(custom_fields, form)
+            attributes.update(cf_attributes)
+            links.update(cf_links)
+            payload = build_write_payload(attributes, links)
+            form = await ctx.client.post_json("projects/form", json=payload)
         _raise_form_validation_errors(form)
 
         body = _forms.merge_form_payload(_forms.form_payload(form) or {}, payload)
         created = await ctx.client.post_json("projects", json=body)
-        return _project_detail(created)
+        return await _resolved_project_detail(
+            ctx, created, _forms.form_schema(form) if custom_fields else None
+        )
 
     @mcp.tool(
         name="update_project",
@@ -1137,8 +1254,20 @@ def register(mcp: FastMCP) -> None:
                 )
             ),
         ] = None,
+        custom_fields: Annotated[
+            dict[str, Any] | None,
+            Field(
+                description=(
+                    "Project attributes to set, keyed by wire key or display name: "
+                    "{'customField3': '2027-01-31'} or {'Project lead': 12}. List and user "
+                    "attributes take ids (list ones also option names); null clears a value. "
+                    "Unknown keys fail listing the valid ones."
+                )
+            ),
+        ] = None,
     ) -> ProjectDetail:
-        """Change a project's name, description, visibility, parent, status or archived state.
+        """Change a project's name, description, visibility, parent, status, archived state or
+        project attributes (``custom_fields``).
 
         Use it to record a status change with its explanation ("at_risk because the vendor
         slipped"), to rename or re-parent a project, to publish it, or to archive it with
@@ -1185,12 +1314,12 @@ def register(mcp: FastMCP) -> None:
         if status_code is not None:
             links["status"] = link(PROJECT_STATUS_RESOURCE, status_code)
 
-        if not attributes and not links:
+        if not attributes and not links and not custom_fields:
             raise InputValidationError(
                 "update_project was called with nothing to change.",
                 hint=(
                     "Pass at least one of name, description, public, parent_id, active, "
-                    "status_code or status_explanation."
+                    "status_code, status_explanation or custom_fields."
                 ),
             )
 
@@ -1200,12 +1329,22 @@ def register(mcp: FastMCP) -> None:
             form = await ctx.client.post_json(f"{path}/form", json=payload)
         except NotFoundError as exc:
             raise _with_not_found_hint(exc, key) from exc
+        if custom_fields:
+            # The first form answer is only read for its schema: the attributes are resolved
+            # against it, then the complete payload is validated by a second form call.
+            cf_attributes, cf_links = _attribute_payload(custom_fields, form)
+            attributes.update(cf_attributes)
+            links.update(cf_links)
+            payload = build_write_payload(attributes, links)
+            form = await ctx.client.post_json(f"{path}/form", json=payload)
         _raise_form_validation_errors(form)
 
         # The PATCH sends only what the caller asked for, never the form's echoed payload:
         # echoing it back would rewrite fields somebody else just changed.
         updated = await ctx.client.patch_json(path, json=payload)
-        return _project_detail(updated)
+        return await _resolved_project_detail(
+            ctx, updated, _forms.form_schema(form) if custom_fields else None
+        )
 
     @mcp.tool(
         name="delete_project",

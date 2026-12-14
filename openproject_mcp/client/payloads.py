@@ -135,6 +135,12 @@ def build_write_payload(
 
 # --- custom fields --------------------------------------------------------
 
+#: What a custom-field error says about where the field list comes from. The
+#: defaults describe work packages; projects pass their own wording.
+WORK_PACKAGE_FIELD_SCOPE = "this project/type"
+WORK_PACKAGE_SCHEMA_HINT = "Use get_work_package_schema to list them."
+WORK_PACKAGE_OPTIONS_HINT = "Use get_work_package_schema to see them."
+
 
 def _schema_entries(schema: Mapping[str, Any]) -> dict[str, Mapping[str, Any]]:
     """Custom-field entries of a schema, keyed by ``customFieldN``."""
@@ -145,8 +151,17 @@ def _schema_entries(schema: Mapping[str, Any]) -> dict[str, Mapping[str, Any]]:
     }
 
 
-def resolve_custom_field_key(key_or_name: str, schema: Mapping[str, Any]) -> str:
+def resolve_custom_field_key(
+    key_or_name: str,
+    schema: Mapping[str, Any],
+    *,
+    scope: str = WORK_PACKAGE_FIELD_SCOPE,
+    schema_hint: str = WORK_PACKAGE_SCHEMA_HINT,
+) -> str:
     """Resolve ``"Severity"`` or ``"customField12"`` to the wire key.
+
+    ``scope`` and ``schema_hint`` only shape the error text, so a project
+    attribute failure does not point at the work-package schema tool.
 
     Raises:
         InputValidationError: unknown or ambiguous name, listing the valid
@@ -173,10 +188,7 @@ def resolve_custom_field_key(key_or_name: str, schema: Mapping[str, Any]) -> str
         )
     raise InputValidationError(
         f"Unknown custom field {key_or_name!r}.",
-        hint=(
-            f"Valid custom fields for this project/type: {catalog or '(none)'}. "
-            "Use get_work_package_schema to list them."
-        ),
+        hint=(f"Valid custom fields for {scope}: {catalog or '(none)'}. {schema_hint}").rstrip(),
     )
 
 
@@ -221,6 +233,7 @@ def _resolve_option(
     entry: Mapping[str, Any],
     field_key: str,
     resource: str,
+    options_hint: str = WORK_PACKAGE_OPTIONS_HINT,
 ) -> dict[str, Any]:
     """Resolve one link-valued custom-field value to an ``_links`` entry."""
     if value is None:
@@ -248,21 +261,29 @@ def _resolve_option(
         f"Value {value!r} is not a valid option for custom field {field_key!r}.",
         hint=(
             f"Allowed values: {listed or '(not listed in the schema; pass a numeric id)'}. "
-            "Use get_work_package_schema to see them."
-        ),
+            f"{options_hint}"
+        ).rstrip(),
     )
 
 
 def custom_field_payload(
     values: Mapping[str, Any],
     schema: Mapping[str, Any],
+    *,
+    scope: str = WORK_PACKAGE_FIELD_SCOPE,
+    schema_hint: str = WORK_PACKAGE_SCHEMA_HINT,
+    options_hint: str = WORK_PACKAGE_OPTIONS_HINT,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     """Turn ``{"<key or name>": value}`` into write attributes and links.
 
     Args:
         values: user-facing custom-field writes; keys may be ``customField12``
             or the display name (SPEC §6.2.1).
-        schema: a work-package schema body (``/work_packages/schemas/{p}-{t}``).
+        schema: a schema body listing the ``customFieldN`` entries — a
+            work-package schema (``/work_packages/schemas/{p}-{t}``) or a
+            project schema.
+        scope, schema_hint, options_hint: error wording only; the defaults
+            describe work packages.
 
     Returns:
         ``(attributes, links)`` ready to be merged by :func:`build_write_payload`.
@@ -275,7 +296,7 @@ def custom_field_payload(
     links: dict[str, Any] = {}
 
     for raw_key, raw_value in values.items():
-        key = resolve_custom_field_key(raw_key, schema)
+        key = resolve_custom_field_key(raw_key, schema, scope=scope, schema_hint=schema_hint)
         entry = schema[key]
         if entry.get("writable") is False:
             raise InputValidationError(
@@ -289,9 +310,11 @@ def custom_field_payload(
         if resource is not None:
             if _is_multi_value(type_name):
                 items: Sequence[Any] = as_array(raw_value) or [raw_value]
-                links[key] = [_resolve_option(item, entry, raw_key, resource) for item in items]
+                links[key] = [
+                    _resolve_option(item, entry, raw_key, resource, options_hint) for item in items
+                ]
             else:
-                links[key] = _resolve_option(raw_value, entry, raw_key, resource)
+                links[key] = _resolve_option(raw_value, entry, raw_key, resource, options_hint)
         elif base == "Formattable":
             attributes[key] = formattable_field(raw_value)
         else:
