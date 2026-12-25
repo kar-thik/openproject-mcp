@@ -20,6 +20,8 @@ if [ "$status" != running/healthy ]; then
     docker logs "$container"
     exit 1
 fi
+# The image ships the optional tracing extra. --check must work offline.
+docker exec -e OPENPROJECT_MCP_OTEL=1 "$container" openproject-mcp --transport http --check
 docker exec -i "$container" python - <<'PY'
 import http.client
 import json

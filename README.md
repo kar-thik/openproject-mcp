@@ -186,7 +186,11 @@ uv run openproject-mcp-server
 
 ### Docker over HTTP
 
-Build from a checkout and pass the credentials at runtime. Set `OPENPROJECT_URL`,
+The release workflow tags Linux amd64 and arm64 images as
+`ghcr.io/kar-thik/openproject-mcp:X.Y.Z`. For a checkout or an unreleased
+version, build locally as shown below.
+
+Pass credentials at runtime. Set `OPENPROJECT_URL`,
 `OPENPROJECT_API_KEY` and a separate random `OPENPROJECT_MCP_AUTH_TOKENS` value in
 your shell first.
 

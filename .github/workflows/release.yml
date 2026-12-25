@@ -149,9 +149,16 @@ jobs:
             --notes-file release-notes.md
 
   container:
-    name: Publish container to GHCR
+    name: Publish Linux ${{ matrix.arch }} image
     needs: publish-pypi
-    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            arch: amd64
+          - runner: ubuntu-24.04-arm
+            arch: arm64
+    runs-on: ${{ matrix.runner }}
     permissions:
       contents: read
       packages: write
@@ -159,7 +166,7 @@ jobs:
       - uses: actions/checkout@v7
       - name: Build and smoke-test release image
         run: |
-          image="ghcr.io/${GITHUB_REPOSITORY,,}:${GITHUB_REF_NAME#v}"
+          image="ghcr.io/${GITHUB_REPOSITORY,,}:${GITHUB_REF_NAME#v}-${{ matrix.arch }}"
           docker build -t "$image" .
           sh scripts/container_smoke.sh "$image"
           echo "IMAGE=$image" >> "$GITHUB_ENV"
@@ -169,3 +176,18 @@ jobs:
         run: |
           echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
           docker push "$IMAGE"
+
+  container-manifest:
+    name: Publish multi-platform container tag
+    needs: container
+    runs-on: ubuntu-latest
+    permissions:
+      packages: write
+    steps:
+      - name: Combine both tested images on GHCR
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          image="ghcr.io/${GITHUB_REPOSITORY,,}:${GITHUB_REF_NAME#v}"
+          docker buildx imagetools create -t "$image" "$image-amd64" "$image-arm64"

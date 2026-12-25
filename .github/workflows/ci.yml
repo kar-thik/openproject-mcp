@@ -96,8 +96,11 @@ jobs:
         run: uvx twine check --strict dist/*
 
   container:
-    name: Container smoke test
-    runs-on: ubuntu-latest
+    name: Container smoke test (${{ matrix.runner }})
+    strategy:
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v7
       - run: docker build -t openproject-mcp:ci .

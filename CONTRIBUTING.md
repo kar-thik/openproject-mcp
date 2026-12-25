@@ -70,7 +70,8 @@ version. Versioning is SemVer with the 0.x semantics stated at the top of
 `CHANGELOG.md`: while 0.x, MINOR releases may change the MCP tool surface;
 PATCH releases are fixes and strictly additive changes only.
 
-The tag workflow also builds a Linux amd64 image after PyPI publication, runs
-`sh scripts/container_smoke.sh IMAGE` and pushes that tested image to
+After PyPI publication the tag workflow builds Linux amd64 and arm64 images,
+runs `sh scripts/container_smoke.sh IMAGE` on each native runner and pushes
+the tested images to GHCR. Once both succeed it combines them under
 `ghcr.io/kar-thik/openproject-mcp:X.Y.Z`. On first publication check the
 package's visibility in GitHub Packages. PR builds never push images.
