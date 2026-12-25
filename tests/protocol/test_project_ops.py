@@ -18,6 +18,7 @@ import json
 from typing import Any
 
 import httpx
+import pytest
 import respx
 from fastmcp import Client, FastMCP
 
@@ -60,6 +61,8 @@ COPY_PATH = f"projects/{SOURCE_PROJECT_ID}/copy"
 FAVORITE_PATH = f"projects/{SOURCE_PROJECT_ID}/favorite"
 JOB_PATH = f"job_statuses/{COPY_JOB_ID}"
 FILE_LINKS_PATH = f"work_packages/{FILE_LINK_WORK_PACKAGE_ID}/file_links"
+
+VIEW_PATH = "views/work_packages_table"
 
 SAVE_FILTERS: list[dict[str, Any]] = [
     {"name": "status", "operator": "o", "values": []},
@@ -493,6 +496,7 @@ async def test_save_query_asks_the_form_then_commits_the_forms_own_filters(
 ) -> None:
     form = mock_api.post("queries/form").mock(return_value=httpx.Response(200, json=QUERY_FORM))
     create = mock_api.post("queries").mock(return_value=httpx.Response(201, json=CREATED_QUERY))
+    view = mock_api.post(VIEW_PATH).respond(201, json={"id": 12})
 
     result = await mcp_client.call_tool(
         "save_query",
@@ -550,6 +554,8 @@ async def test_save_query_asks_the_form_then_commits_the_forms_own_filters(
     assert payload["starred"] is False
     assert payload["filters"] == ["Status open", "Assignee is (OR) Grace Hopper"]
     assert payload["group_by"] == "Status"
+    assert view.call_count == 1
+    assert body_of(view) == {"_links": {"query": {"href": f"/api/v3/queries/{QUERY_ID}"}}}
     assert payload["sort_by"] == ["Finish date asc"]
     assert payload["notes"] == []
 
@@ -560,6 +566,7 @@ async def test_a_non_resource_filter_keeps_its_plain_values(
     """dueDate is not object-backed, so its values stay a plain array."""
     form = mock_api.post("queries/form").mock(return_value=httpx.Response(200, json=QUERY_FORM))
     mock_api.post("queries").mock(return_value=httpx.Response(201, json=CREATED_QUERY))
+    mock_api.post(VIEW_PATH).respond(201, json={"id": 12})
 
     await mcp_client.call_tool(
         "save_query",
@@ -579,11 +586,12 @@ async def test_a_non_resource_filter_keeps_its_plain_values(
     ]
 
 
-async def test_save_query_stars_the_view_in_a_second_call(
+async def test_save_query_creates_a_global_view_then_stars_the_query(
     mcp_client: Client[Any], mock_api: respx.MockRouter
 ) -> None:
     mock_api.post("queries/form").mock(return_value=httpx.Response(200, json=QUERY_FORM))
     mock_api.post("queries").mock(return_value=httpx.Response(201, json=CREATED_QUERY))
+    view = mock_api.post(VIEW_PATH).respond(201, json={"id": 12})
     # Starring is routed as PATCH upstream; a POST would not reach the endpoint.
     star = mock_api.patch(f"queries/{QUERY_ID}/star").mock(
         return_value=httpx.Response(200, json=STARRED_QUERY)
@@ -592,6 +600,8 @@ async def test_save_query_stars_the_view_in_a_second_call(
     result = await mcp_client.call_tool(
         "save_query", {"name": QUERY_NAME, "filters": SAVE_FILTERS, "star": True}
     )
+    assert view.call_count == 1
+    assert body_of(view) == {"_links": {"query": {"href": f"/api/v3/queries/{QUERY_ID}"}}}
     assert star.call_count == 1
     # The empty JSON body is what makes httpx send a Content-Type header;
     # without one OpenProject answers 406 before the star endpoint runs.
@@ -608,6 +618,7 @@ async def test_a_failed_star_keeps_the_saved_query_and_explains_itself(
 ) -> None:
     mock_api.post("queries/form").mock(return_value=httpx.Response(200, json=QUERY_FORM))
     mock_api.post("queries").mock(return_value=httpx.Response(201, json=CREATED_QUERY))
+    mock_api.post(VIEW_PATH).respond(201, json={"id": 12})
     mock_api.patch(f"queries/{QUERY_ID}/star").mock(
         return_value=httpx.Response(403, json=QUERY_STAR_FORBIDDEN)
     )
@@ -623,11 +634,74 @@ async def test_a_failed_star_keeps_the_saved_query_and_explains_itself(
     assert any("starring it failed" in note for note in payload["notes"])
 
 
+@pytest.mark.parametrize("star_succeeds", [True, False])
+async def test_failed_view_keeps_the_query_and_still_attempts_the_star(
+    mcp_client: Client[Any], mock_api: respx.MockRouter, star_succeeds: bool
+) -> None:
+    mock_api.post("queries/form").respond(200, json=QUERY_FORM)
+    mock_api.post("queries").respond(201, json=CREATED_QUERY)
+    view = mock_api.post(VIEW_PATH).respond(403, json=FORBIDDEN_ERROR)
+    star = mock_api.patch(f"queries/{QUERY_ID}/star")
+    if star_succeeds:
+        star.respond(200, json=STARRED_QUERY)
+    else:
+        star.respond(403, json=QUERY_STAR_FORBIDDEN)
+
+    result = await mcp_client.call_tool(
+        "save_query",
+        {
+            "name": QUERY_NAME,
+            "filters": SAVE_FILTERS,
+            "project_id": 5,
+            "public": True,
+            "star": True,
+        },
+    )
+    assert view.call_count == star.call_count == 1
+    payload = result.structured_content
+    assert payload is not None
+    assert payload["id"] == QUERY_ID
+    assert payload["starred"] is star_succeeds
+    assert "sidebar" in payload["notes"][0]
+    assert FORBIDDEN_ERROR["message"] in payload["notes"][0]
+    assert any("starring it failed" in note for note in payload["notes"]) is not star_succeeds
+
+
+async def test_failed_query_creation_skips_view_and_star(
+    mcp_client: Client[Any], mock_api: respx.MockRouter
+) -> None:
+    mock_api.post("queries/form").respond(200, json=QUERY_FORM)
+    mock_api.post("queries").respond(403, json=FORBIDDEN_ERROR)
+    view = mock_api.post(VIEW_PATH).respond(201, json={"id": 12})
+    result = await mcp_client.call_tool(
+        "save_query",
+        {"name": QUERY_NAME, "filters": SAVE_FILTERS, "star": True},
+        raise_on_error=False,
+    )
+    assert error_of(result)["type"] == "permission_denied"
+    assert not view.called
+
+
+async def test_missing_query_id_skips_view_and_star(
+    mcp_client: Client[Any], mock_api: respx.MockRouter
+) -> None:
+    mock_api.post("queries/form").respond(200, json=QUERY_FORM)
+    mock_api.post("queries").respond(201, json={"name": QUERY_NAME})
+    result = await mcp_client.call_tool(
+        "save_query", {"name": QUERY_NAME, "filters": [], "star": True}
+    )
+    payload = result.structured_content
+    assert payload is not None
+    assert payload["id"] is None
+    assert any("without returning an id" in note for note in payload["notes"])
+
+
 async def test_filters_the_instance_did_not_keep_are_reported(
     mcp_client: Client[Any], mock_api: respx.MockRouter
 ) -> None:
     mock_api.post("queries/form").mock(return_value=httpx.Response(200, json=QUERY_FORM))
     mock_api.post("queries").mock(return_value=httpx.Response(201, json=CREATED_QUERY_ONE_FILTER))
+    mock_api.post(VIEW_PATH).respond(201, json={"id": 12})
 
     result = await mcp_client.call_tool("save_query", {"name": QUERY_NAME, "filters": SAVE_FILTERS})
     assert result.structured_content is not None

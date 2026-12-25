@@ -23,6 +23,11 @@ PATCH releases are fixes and strictly additive changes only.
 
 ### Fixed
 
+- `save_query` now creates the table view OpenProject needs to show a saved
+  query in the sidebar (#52). If view creation or starring fails, the tool
+  returns the saved query ID and a warning in `notes`.
+  To restore an older hidden query, send `POST /api/v3/views/work_packages_table` with `{"_links":{"query":{"href":"/api/v3/queries/<id>"}}}`.
+
 - `custom_fields: {"<multi-value field>": []}` clears the field instead of
   failing with an invalid-option error, on work packages and projects alike.
   `null` clears it too, and both send an empty link array.

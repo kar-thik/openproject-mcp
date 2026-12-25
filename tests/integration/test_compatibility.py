@@ -13,6 +13,8 @@ import pytest
 from fastmcp import Client
 from pydantic import SecretStr
 
+from openproject_mcp.client import hal
+from openproject_mcp.client.http import OpenProjectClient
 from openproject_mcp.config import Settings
 from openproject_mcp.server import build_server
 
@@ -75,6 +77,31 @@ async def test_instance_and_custom_field_roundtrip(
         },
     )
     assert any(f["value"] == "updated" for f in updated["custom_fields"])
+
+
+async def test_saved_query_has_a_sidebar_view(live: tuple[Client[Any], dict[str, Any]]) -> None:
+    client, fixture = live
+    saved = await call(
+        client,
+        "save_query",
+        {
+            "name": "Disposable sidebar view",
+            "project_id": fixture["project_id"],
+            "filters": [],
+            "public": True,
+            "star": True,
+        },
+    )
+    assert saved["notes"] == []
+    assert saved["starred"] is True
+    assert saved["id"] is not None
+    # A runnable, starred query alone doesn't prove it has a sidebar entry.
+    settings = Settings(_env_file=None, url=fixture["url"], api_key=fixture["admin_token"])
+    async with OpenProjectClient(settings) as api:
+        views = hal.collection(await api.get_json("views", params={"pageSize": 100}))
+    assert any(
+        (query := hal.ref(view, "query")) and query.id == saved["id"] for view in views.elements
+    )
 
 
 async def test_project_attribute_roundtrip(live: tuple[Client[Any], dict[str, Any]]) -> None:

@@ -448,7 +448,7 @@ updates. `unknown` means the write may have committed before the response was lo
 |---|---|---|
 | `list_queries` | Read | List the saved work-package views (queries) this user can open. |
 | `run_query` | Read | Run a saved view and get its work packages as they are right now. |
-| `save_query` | Write | Save a filter set as a reusable OpenProject view the whole team can open. |
+| `save_query` | Write | Save a query and create its sidebar table view. Sharing and starring are optional. |
 
 ### Notifications (`notifications`)
 
