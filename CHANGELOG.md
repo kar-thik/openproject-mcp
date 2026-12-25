@@ -10,8 +10,12 @@ PATCH releases are fixes and strictly additive changes only.
 
 ## [Unreleased]
 
+## [0.5.2] - 2026-12-25
+
 ### Added
 
+- The live compatibility suite now runs against OpenProject 18.0.3, including
+  a check that saved queries have a linked sidebar view.
 - Project attributes (project custom fields) are readable and writable (#50).
   `get_project` returns the attributes that carry a value as `custom_fields`,
   in the shape work packages already use: `{key, name, type, value, value_ids}`.
