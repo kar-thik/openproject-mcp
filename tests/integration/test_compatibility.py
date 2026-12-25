@@ -293,7 +293,7 @@ async def test_meeting_api_variant(live: tuple[Client[Any], dict[str, Any]]) -> 
         "duration_minutes": 30,
     }
     result = await client.call_tool("create_meeting", args, raise_on_error=False)
-    if fixture["core_version"].startswith("17.8"):
+    if fixture["core_version"].startswith(("17.8", "18.")):
         assert not result.is_error, result.content
         meeting = result.structured_content
         read = await call(client, "get_meeting", {"meeting_id": meeting["id"]})

@@ -11,12 +11,23 @@ project = Project.new(name: "MCP smoke", identifier: "mcp-smoke", public: false)
 project.workspace_type = "project" if project.respond_to?(:workspace_type=)
 project.save!
 type = Type.where(is_milestone: false).first!
-project.types = [type]
+if project.respond_to?(:types=)
+  project.types = [type]
+else
+  # OpenProject 18 stores the active variant on the project/type association.
+  project.project_types.find_or_create_by!(type: type)
+end
 project.enabled_module_names = %w[work_package_tracking meetings time_tracking]
 project.save!
 field = WorkPackageCustomField.create!(name: "Smoke marker", field_format: "string", is_for_all: true)
-type.custom_fields << field
-project.work_package_custom_fields << field unless project.work_package_custom_fields.include?(field)
+if project.respond_to?(:work_package_custom_fields)
+  type.custom_fields << field
+  project.work_package_custom_fields << field unless project.work_package_custom_fields.include?(field)
+else
+  # The variant's form controls field placement on OpenProject 18.
+  variant = project.type_variant(type)
+  variant.custom_field_ids = variant.custom_field_ids | [field.id]
+end
 # A project attribute (project custom field), enabled for the smoke project.
 project_field_attrs = { name: "Smoke attribute", field_format: "string" }
 if defined?(ProjectCustomFieldSection)
