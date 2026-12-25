@@ -681,12 +681,12 @@ uv run pyright             # strict mode
 ```
 
 The default suite stays offline. Opt-in compatibility checks run against fresh official
-OpenProject 14.6, 15.5, 16.6 and 17.8 containers in the Compatibility workflow
+OpenProject 14.6, 15.5, 16.6, 17.8 and 18.0.3 containers in the Compatibility workflow
 (including both single- and multiple-version modes on 17.8). To run one
 locally with Docker running:
 
 ```sh
-uv run python scripts/live_smoke.py --image openproject/openproject:17.8.0
+uv run python scripts/live_smoke.py --image openproject/openproject:18.0.3
 ```
 
 The harness seeds a private project, temporary users, custom fields and versions; it tests
