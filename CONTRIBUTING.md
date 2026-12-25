@@ -69,3 +69,8 @@ The release workflow refuses to publish when the tag does not match the package
 version. Versioning is SemVer with the 0.x semantics stated at the top of
 `CHANGELOG.md`: while 0.x, MINOR releases may change the MCP tool surface;
 PATCH releases are fixes and strictly additive changes only.
+
+The tag workflow also builds a Linux amd64 image after PyPI publication, runs
+`sh scripts/container_smoke.sh IMAGE` and pushes that tested image to
+`ghcr.io/kar-thik/openproject-mcp:X.Y.Z`. On first publication check the
+package's visibility in GitHub Packages. PR builds never push images.

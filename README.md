@@ -184,6 +184,31 @@ uv sync
 uv run openproject-mcp-server
 ```
 
+### Docker over HTTP
+
+Build from a checkout and pass the credentials at runtime. Set `OPENPROJECT_URL`,
+`OPENPROJECT_API_KEY` and a separate random `OPENPROJECT_MCP_AUTH_TOKENS` value in
+your shell first.
+
+```sh
+docker build -t openproject-mcp:local .
+docker run --rm -p 127.0.0.1:8000:8000 --read-only --tmpfs /tmp --cap-drop ALL \
+  -e OPENPROJECT_URL -e OPENPROJECT_API_KEY -e OPENPROJECT_MCP_AUTH_TOKENS \
+  openproject-mcp:local
+```
+
+Connect to `http://127.0.0.1:8000/mcp` with the bearer token. For remote clients,
+put a TLS reverse proxy in front. Use the container's port 8000 and change the
+host port in `-p` as needed. The health check expects a bearer challenge on
+`/mcp` and makes no requests to OpenProject. An unauthenticated deployment
+will fail this check.
+
+The process runs as UID/GID 10001. For per-user credentials, replace the shared
+key and bearer variables with `OPENPROJECT_MCP_USER_KEYS_FILE` and mount that
+file read-only where UID 10001 can read it. File tools use paths inside the
+container. Mount dedicated directories and set the corresponding roots if you
+need them. Keep the upload mount read-only and make the download mount writable.
+
 ## Updating or rotating your API token
 
 When a token is regenerated, revoked or invalidated (OpenProject major upgrades can do this —

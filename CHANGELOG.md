@@ -10,6 +10,11 @@ PATCH releases are fixes and strictly additive changes only.
 
 ## [Unreleased]
 
+### Added
+
+- A non-root Docker image serves authenticated HTTP on port 8000. Its health
+  check verifies the bearer challenge on `/mcp` without contacting OpenProject.
+
 ## [0.5.2] - 2026-12-25
 
 ### Added
