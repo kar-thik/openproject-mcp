@@ -603,6 +603,7 @@ async def test_save_query_creates_a_global_view_then_stars_the_query(
     assert view.call_count == 1
     assert body_of(view) == {"_links": {"query": {"href": f"/api/v3/queries/{QUERY_ID}"}}}
     assert star.call_count == 1
+    assert mock_api.calls.index(view.calls[0]) < mock_api.calls.index(star.calls[0])
     # The empty JSON body is what makes httpx send a Content-Type header;
     # without one OpenProject answers 406 before the star endpoint runs.
     star_request = star.calls[0].request
@@ -664,6 +665,7 @@ async def test_failed_view_keeps_the_query_and_still_attempts_the_star(
     assert payload["starred"] is star_succeeds
     assert "sidebar" in payload["notes"][0]
     assert FORBIDDEN_ERROR["message"] in payload["notes"][0]
+    assert f"POST /api/v3/{VIEW_PATH} with {json.dumps(body_of(view))}" in payload["notes"][0]
     assert any("starring it failed" in note for note in payload["notes"]) is not star_succeeds
 
 
