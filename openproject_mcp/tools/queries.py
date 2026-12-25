@@ -7,7 +7,7 @@ Tool                     Phase   Endpoint(s)
 =======================  ======  ==================================================
 🔍 ``list_queries``      2       ``GET /queries?filters=[project]``
 🔍 ``run_query``         2       ``GET /queries/{id}`` (results embedded)
-✏️ ``save_query``        3       form → ``POST /queries`` (+ ``PATCH …/star``)
+✏️ ``save_query``        3       form → create query → create table view (+ star)
 =======================  ======  ==================================================
 
 Non-negotiables for this module:
@@ -250,9 +250,14 @@ QUERY_FILTER_VALUE_RESOURCES: dict[str, str] = {
     "role": "roles",
 }
 
+VIEW_FAILED_NOTE = (
+    "The query was saved but creating its table view failed ({message}). It may be missing "
+    "from the sidebar. Use run_query with the returned id instead of saving it again. "
+    "If the view is missing, send POST /api/v3/views/work_packages_table with {body}."
+)
 STAR_FAILED_NOTE = (
-    "The query was saved but starring it failed ({message}). The view exists and is usable — "
-    "star it in the OpenProject UI, or ignore it; nothing is retried automatically."
+    "The query was saved but starring it failed ({message}). You can still use run_query "
+    "with the returned id."
 )
 STAR_NO_ECHO_NOTE = (
     "OpenProject accepted the star request but did not return the updated query, so 'starred' "
@@ -269,8 +274,7 @@ class SavedQuery(QueryInfo):
 
     notes: list[str] = Field(
         default_factory=list[str],
-        description="What happened beyond the create itself: a failed star, filters OpenProject "
-        "did not keep. Empty when everything landed as asked.",
+        description="Warnings about table view creation, starring or filters OpenProject dropped.",
     )
 
 
@@ -564,9 +568,8 @@ def register(mcp: FastMCP) -> None:
         star: Annotated[
             bool,
             Field(
-                description="Also star (favorite) the view, so it appears in the sidebar. A "
-                "second call after the query exists; a failure still leaves it saved (noted "
-                "in 'notes') — don't re-save."
+                description="Also mark the query as a favorite for the current user. The "
+                "sidebar view is created whether or not you star the query."
             ),
         ] = False,
         sort_by: Annotated[
@@ -588,8 +591,9 @@ def register(mcp: FastMCP) -> None:
         """Save a filter set as a reusable OpenProject view.
 
         Use it to keep a filter combination — "Overdue in Platform", "My open bugs" — instead
-        of rebuilding it each session: the view shows up in the OpenProject UI too, and
-        `run_query` reproduces it exactly. Prove filters with `list_work_packages` first.
+        of rebuilding it each session. After saving the query, this creates a table view for
+        the OpenProject UI sidebar and optionally stars the query. If either step fails,
+        check `notes` and use the saved id with `run_query` instead of saving a duplicate.
 
         Validated via `POST /queries/form` first, so an invalid filter name, unsupported
         operator, or project-scoped filter on a global view comes back as `violations` naming
@@ -654,7 +658,21 @@ def register(mcp: FastMCP) -> None:
             )
 
         query_id = hal.self_id(created)
-        if star and query_id is not None:
+        if query_id is None:
+            notes.append(
+                "OpenProject saved the query without returning an id. Skipped table view "
+                "creation and any requested star. Find the query with list_queries."
+            )
+            return SavedQuery(**_query_info(created).model_dump(), notes=notes)
+
+        # The sidebar lists views. A query alone is runnable, even if this step fails.
+        view_body = {"_links": {"query": link("queries", query_id)}}
+        try:
+            await context.client.post_json("views/work_packages_table", json=view_body)
+        except OpenProjectError as exc:
+            notes.append(VIEW_FAILED_NOTE.format(message=exc.message, body=json.dumps(view_body)))
+
+        if star:
             try:
                 # Starring is a PATCH upstream: the star namespace mounts the
                 # generic Update endpoint, so POST is not routed at all. The
@@ -669,10 +687,5 @@ def register(mcp: FastMCP) -> None:
                     created = starred
                 else:
                     notes.append(STAR_NO_ECHO_NOTE)
-        elif star:
-            notes.append(
-                "The query was saved but OpenProject returned no id for it, so it could not be "
-                "starred. Find it with list_queries and star it in the UI."
-            )
 
         return SavedQuery(**_query_info(created).model_dump(), notes=notes)

@@ -354,7 +354,7 @@ Attachment ids are produced by `list_attachments` and `get_work_package(include=
 |---|---|---|---|
 | 🔍 `list_queries` | `project_id?, page, page_size` | `GET /queries?filters=[project]` | 2 |
 | 🔍 `run_query` | `query_id, page?, page_size?, override_filters?` | `GET /queries/{id}` (embeds results; params override stored props) | 2 |
-| ✏️ `save_query` | `name, filters, project_id?, public=false, star=false, sort_by?, group_by?` | form → `POST /queries` (+ `/star`) | 3 |
+| ✏️ `save_query` | `name, filters, project_id?, public=false, star=false, sort_by?, group_by?` | form → `POST /queries` → `POST /views/work_packages_table` (+ optional `PATCH /queries/{id}/star`) | 3 |
 
 `run_query` leverages run-on-read semantics — users' saved views become directly usable. `override_filters` is typed identically to `raw_filters` (§9.2). Grouped/summed results use the §9.3 envelope extensions. Query update/delete: excluded (§18).
 
@@ -720,7 +720,7 @@ Each item is a deliberate exclusion, not an omission:
 - **Meetings**: sections' own CRUD. **Documents**: update (PATCH exists; low value). Both revisitable on demand.
 - **Storages**: remote file browsing, remote upload, folder creation, and file-link create/delete — all require per-user storage OAuth grants (browser flow) or origin metadata the model can't obtain; `list_file_links` (with open/download URLs) is the useful readable slice.
 - **Workspaces / portfolios / programs** (17.x) — `list_projects` covers all workspace types transparently and rows carry `workspace_type`; dedicated portfolio/program tools deferred until 17.x is the deployed floor. (Project *phases* are covered read-only: definitions list, per-phase read, the `in_phase` project filter and the work-package `project_phase` ref; phase writes have no API.)
-- **Days/working-calendar, user working-hours records, help texts, `my_preferences`, shares list, cost entries (`summarized_costs_by_type`), wiki-page↔WP links, views (`POST /views/{type}`), grids/boards/my-page, render/markdown preview, notification detail sub-resources, custom-field hierarchy items, backups, OAuth app admin, string objects** — low agent value or admin-only; all reachable later via `raw_filters`/new tools if demand appears.
+- **Days/working-calendar, user working-hours records, help texts, `my_preferences`, shares list, cost entries (`summarized_costs_by_type`), wiki-page↔WP links, general view management beyond the table view created by `save_query`, grids/boards/my-page, render/markdown preview, notification detail sub-resources, custom-field hierarchy items, backups, OAuth app admin, string objects** — low agent value or admin-only; all reachable later via `raw_filters`/new tools if demand appears.
 - **BCF/BIM APIs; SSE transport; resource subscriptions; sampling** (no Claude-client support).
 - **S3 direct-upload (`/attachments/prepare`) flow** — plain multipart works everywhere; revisit for >100 MB use cases.
 
