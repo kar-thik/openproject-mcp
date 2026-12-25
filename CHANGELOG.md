@@ -10,6 +10,8 @@ PATCH releases are fixes and strictly additive changes only.
 
 ## [Unreleased]
 
+## [0.5.2] - 2026-12-25
+
 ### Added
 
 - Project attributes (project custom fields) are readable and writable (#50).
