@@ -252,7 +252,8 @@ QUERY_FILTER_VALUE_RESOURCES: dict[str, str] = {
 
 VIEW_FAILED_NOTE = (
     "The query was saved but creating its table view failed ({message}). It may be missing "
-    "from the sidebar. Use run_query with the returned id instead of saving it again."
+    "from the sidebar. Use run_query with the returned id instead of saving it again. "
+    "If the view is missing, send POST /api/v3/views/work_packages_table with {body}."
 )
 STAR_FAILED_NOTE = (
     "The query was saved but starring it failed ({message}). You can still use run_query "
@@ -665,12 +666,11 @@ def register(mcp: FastMCP) -> None:
             return SavedQuery(**_query_info(created).model_dump(), notes=notes)
 
         # The sidebar lists views. A query alone is runnable, even if this step fails.
+        view_body = {"_links": {"query": link("queries", query_id)}}
         try:
-            await context.client.post_json(
-                "views/work_packages_table", json={"_links": {"query": link("queries", query_id)}}
-            )
+            await context.client.post_json("views/work_packages_table", json=view_body)
         except OpenProjectError as exc:
-            notes.append(VIEW_FAILED_NOTE.format(message=exc.message))
+            notes.append(VIEW_FAILED_NOTE.format(message=exc.message, body=json.dumps(view_body)))
 
         if star:
             try:
