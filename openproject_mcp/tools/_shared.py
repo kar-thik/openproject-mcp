@@ -461,9 +461,13 @@ def tool_errors[**P, R](
     @functools.wraps(func)
     async def wrapper(*args: P.args, **kwargs: P.kwargs) -> R | ToolResult:
         started = time.perf_counter()
-        with correlation_scope() as correlation_id:
+        token = get_access_token()
+        with correlation_scope(client_id=token.client_id if token else None) as correlation_id:
             try:
                 result = await func(*args, **kwargs)
+            except asyncio.CancelledError:
+                _log_outcome(func, started, correlation_id, "cancelled")
+                raise
             except OpenProjectError as exc:
                 _log_outcome(func, started, correlation_id, exc.error_type)
                 return error_result(exc)

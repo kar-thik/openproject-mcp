@@ -392,6 +392,20 @@ explicit `confirm=true` argument before it acts.
   `OPENPROJECT_MCP_DOWNLOAD_ROOT`. Until then the tool is hidden (and `attachment_paths` is
   refused), and the server names the missing variable in a startup warning.
 
+### Tool call audit logs
+
+At `INFO`, each tool handler logs its name, outcome (including cancellation),
+duration and `correlation_id` to stderr. Match that ID to upstream requests to
+see the method, path and status. Set `OPENPROJECT_MCP_LOG_FORMAT=json` for
+machine-readable records. Capture and rotate stderr with your deployment runtime.
+
+Authenticated calls also carry a `client_id` such as `openproject-mcp/token-2`.
+The number is the one-based position in the bearer list or per-user key file.
+Keep track of configuration changes if you reorder credentials. A shared token
+identifies only the shared client. Requests rejected before the tool handler
+runs have no tool record. Use OpenProject's activity history for field changes.
+Leave debug body logging disabled in production.
+
 ## Tools
 
 91 tools: 42 read, 46 write and 3 admin-gated writes. The admin tools stay hidden unless

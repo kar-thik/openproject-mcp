@@ -609,7 +609,7 @@ Typed params cover the 95% case. `raw_filters` covers the rest — **typed, not 
 
 - **Structured logging to stderr** (JSON lines when `OPENPROJECT_MCP_LOG_FORMAT=json`, human-readable otherwise). Levels via `OPENPROJECT_MCP_LOG_LEVEL` (default `INFO`).
 - Per tool call: tool name, duration, upstream requests made (method + path + status + ms each), outcome (ok / error type). **Never** request/response bodies, filter values, or credentials at INFO; bodies only with `LOG_BODIES` at DEBUG.
-- A per-call correlation id ties tool-call log lines to their upstream requests.
+- A per-call correlation id ties tool-call log lines to their upstream requests. Both include the verified, positional client id for authenticated HTTP calls. Cancelled handlers log `cancelled` and propagate cancellation.
 - **OpenTelemetry**: optional, via FastMCP native tracing (`OPENPROJECT_MCP_OTEL=1` + standard OTEL_* env). No custom instrumentation layer.
 - MCP-level logging notifications (server → client) mirror WARN+ events so hosted clients see problems without server-side log access.
 

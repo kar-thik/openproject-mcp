@@ -134,3 +134,26 @@ async def test_debug_body_logging_still_redacts_authorization(
     assert "subject" in logs, "bodies are logged when LOG_BODIES is on at DEBUG"
     assert "super-secret" not in logs
     assert REDACTED in logs
+
+
+async def test_cancelled_tool_logs_once_and_releases_context(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    import asyncio
+
+    from openproject_mcp.tools._shared import tool_errors
+
+    configure_logging(Settings(_env_file=None, log_format="json"))
+
+    @tool_errors
+    async def cancelled() -> None:
+        raise asyncio.CancelledError
+
+    with pytest.raises(asyncio.CancelledError):
+        await cancelled()
+    assert current_correlation_id() is None
+    event = json.loads(capsys.readouterr().err)
+    assert event["tool"] == "cancelled"
+    assert event["outcome"] == "cancelled"
+    assert event["correlation_id"]
+    assert "client_id" not in event

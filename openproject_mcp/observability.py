@@ -28,6 +28,8 @@ SENSITIVE_HEADERS = frozenset({"authorization", "proxy-authorization", "cookie",
 
 _correlation_id: ContextVar[str | None] = ContextVar("openproject_mcp_correlation_id", default=None)
 
+_client_id: ContextVar[str | None] = ContextVar("openproject_mcp_client_id", default=None)
+
 # Record attributes that logging.LogRecord always defines; anything else on a
 # record is treated as structured context and emitted as a field.
 _STANDARD_RECORD_FIELDS = frozenset(
@@ -45,13 +47,17 @@ def current_correlation_id() -> str | None:
 
 
 @contextmanager
-def correlation_scope(correlation_id: str | None = None) -> Generator[str]:
-    """Bind a correlation id for the duration of a tool call."""
+def correlation_scope(
+    correlation_id: str | None = None, *, client_id: str | None = None
+) -> Generator[str]:
+    """Bind the call id and verified, non-secret client id to this task."""
     value = correlation_id or uuid.uuid4().hex[:12]
     token = _correlation_id.set(value)
+    client_token = _client_id.set(client_id)
     try:
         yield value
     finally:
+        _client_id.reset(client_token)
         _correlation_id.reset(token)
 
 
@@ -67,6 +73,8 @@ class _CorrelationFilter(logging.Filter):
     def filter(self, record: logging.LogRecord) -> bool:
         if not hasattr(record, "correlation_id"):
             record.correlation_id = _correlation_id.get()
+        if (client_id := _client_id.get()) is not None:
+            record.client_id = client_id
         return True
 
 
