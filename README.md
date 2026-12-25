@@ -184,6 +184,35 @@ uv sync
 uv run openproject-mcp-server
 ```
 
+### Docker over HTTP
+
+The release workflow tags Linux amd64 and arm64 images as
+`ghcr.io/kar-thik/openproject-mcp:X.Y.Z`. For a checkout or an unreleased
+version, build locally as shown below.
+
+Pass credentials at runtime. Set `OPENPROJECT_URL`,
+`OPENPROJECT_API_KEY` and a separate random `OPENPROJECT_MCP_AUTH_TOKENS` value in
+your shell first.
+
+```sh
+docker build -t openproject-mcp:local .
+docker run --rm -p 127.0.0.1:8000:8000 --read-only --tmpfs /tmp --cap-drop ALL \
+  -e OPENPROJECT_URL -e OPENPROJECT_API_KEY -e OPENPROJECT_MCP_AUTH_TOKENS \
+  openproject-mcp:local
+```
+
+Connect to `http://127.0.0.1:8000/mcp` with the bearer token. For remote clients,
+put a TLS reverse proxy in front. Use the container's port 8000 and change the
+host port in `-p` as needed. The health check expects a bearer challenge on
+`/mcp` and makes no requests to OpenProject. An unauthenticated deployment
+will fail this check.
+
+The process runs as UID/GID 10001. For per-user credentials, replace the shared
+key and bearer variables with `OPENPROJECT_MCP_USER_KEYS_FILE` and mount that
+file read-only where UID 10001 can read it. File tools use paths inside the
+container. Mount dedicated directories and set the corresponding roots if you
+need them. Keep the upload mount read-only and make the download mount writable.
+
 ## Updating or rotating your API token
 
 When a token is regenerated, revoked or invalidated (OpenProject major upgrades can do this —
@@ -252,7 +281,7 @@ From-source users can start from
 | `OPENPROJECT_MCP_LOG_LEVEL` | `INFO` | `DEBUG`, `INFO`, `WARNING`, `ERROR` or `CRITICAL` (case-insensitive). |
 | `OPENPROJECT_MCP_LOG_FORMAT` | `text` | `text` or `json`. Logs always go to stderr (stdout belongs to the stdio transport). |
 | `OPENPROJECT_MCP_LOG_BODIES` | `false` | Log request/response bodies — only at DEBUG level, with credentials redacted. Development use only. |
-| `OPENPROJECT_MCP_OTEL` | `false` | Reserved for OpenTelemetry tracing. Accepted but not yet wired to anything in this release; setting it produces no traces. |
+| `OPENPROJECT_MCP_OTEL` | `false` | Export native FastMCP server spans over OTLP/HTTP. Requires the `otel` extra (included in Docker). See [Tracing](#tracing). |
 | `OPENPROJECT_MCP_HTTP_HOST` | `127.0.0.1` | Bind address for `--transport http`. |
 | `OPENPROJECT_MCP_HTTP_PORT` | `8000` | Port for `--transport http`. |
 | `OPENPROJECT_MCP_AUTH_TOKENS` | unset | Comma-separated bearer tokens accepted by `--transport http` (e.g. one per client). Every request must carry `Authorization: Bearer <token>` with one of them; anything else gets a 401. These tokens share the configured upstream account. See [Transports](#transports). |
@@ -366,6 +395,45 @@ explicit `confirm=true` argument before it acts.
   `attachment_paths` need `OPENPROJECT_MCP_UPLOAD_ROOT`, `download_attachment` needs
   `OPENPROJECT_MCP_DOWNLOAD_ROOT`. Until then the tool is hidden (and `attachment_paths` is
   refused), and the server names the missing variable in a startup warning.
+
+### Tool call audit logs
+
+At `INFO`, each tool handler logs its name, outcome (including cancellation),
+duration and `correlation_id` to stderr. Match that ID to upstream requests to
+see the method, path and status. Set `OPENPROJECT_MCP_LOG_FORMAT=json` for
+machine-readable records. Capture and rotate stderr with your deployment runtime.
+
+Authenticated calls also carry a `client_id` such as `openproject-mcp/token-2`.
+The number is the one-based position in the bearer list or per-user key file.
+Keep track of configuration changes if you reorder credentials. A shared token
+identifies only the shared client. Requests rejected before the tool handler
+runs have no tool record. Use OpenProject's activity history for field changes.
+Leave debug body logging disabled in production.
+
+### Tracing
+
+Install the optional exporter with `pip install 'openproject-mcp-server[otel]'`.
+The Docker image includes it. Tracing defaults to off. To enable it, set these
+variables in the server process environment and start the usual CLI command.
+
+```sh
+export OPENPROJECT_MCP_OTEL=1
+export OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4318
+export OTEL_SERVICE_NAME=openproject-mcp-server
+```
+
+Use a collector reachable from the server. Inside a container, `localhost`
+refers to that container. The HTTP/protobuf exporter appends `/v1/traces` to the
+base URL. Set `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` for a complete URL instead.
+Use HTTPS for remote collectors. The SDK reads `OTEL_*` from the environment
+directly. The application's `.env` loader only handles application settings.
+`--check` verifies the extra and collector URL without contacting the collector.
+
+Look up a log record's `trace_id` and `span_id` in your tracing backend. Server
+spans include the MCP method, timing and status. Tool handlers add their name,
+outcome and correlation ID. The exporter removes request arguments, resource
+URIs, session IDs and exception details. It batches spans and flushes them on
+graceful shutdown. No trace output goes to stdout.
 
 ## Tools
 

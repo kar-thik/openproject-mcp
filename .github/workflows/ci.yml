@@ -94,3 +94,14 @@ jobs:
         run: uv build
       - name: Validate metadata
         run: uvx twine check --strict dist/*
+
+  container:
+    name: Container smoke test (${{ matrix.runner }})
+    strategy:
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v7
+      - run: docker build -t openproject-mcp:ci .
+      - run: sh scripts/container_smoke.sh openproject-mcp:ci

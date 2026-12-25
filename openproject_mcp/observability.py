@@ -20,6 +20,8 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from typing import Any
 
+from opentelemetry import trace
+
 from openproject_mcp.config import Settings
 
 LOGGER_NAME = "openproject_mcp"
@@ -27,6 +29,8 @@ REDACTED = "<redacted>"
 SENSITIVE_HEADERS = frozenset({"authorization", "proxy-authorization", "cookie", "set-cookie"})
 
 _correlation_id: ContextVar[str | None] = ContextVar("openproject_mcp_correlation_id", default=None)
+
+_client_id: ContextVar[str | None] = ContextVar("openproject_mcp_client_id", default=None)
 
 # Record attributes that logging.LogRecord always defines; anything else on a
 # record is treated as structured context and emitted as a field.
@@ -45,13 +49,17 @@ def current_correlation_id() -> str | None:
 
 
 @contextmanager
-def correlation_scope(correlation_id: str | None = None) -> Generator[str]:
-    """Bind a correlation id for the duration of a tool call."""
+def correlation_scope(
+    correlation_id: str | None = None, *, client_id: str | None = None
+) -> Generator[str]:
+    """Bind the call id and verified, non-secret client id to this task."""
     value = correlation_id or uuid.uuid4().hex[:12]
     token = _correlation_id.set(value)
+    client_token = _client_id.set(client_id)
     try:
         yield value
     finally:
+        _client_id.reset(client_token)
         _correlation_id.reset(token)
 
 
@@ -64,9 +72,20 @@ def redact_headers(headers: Mapping[str, str]) -> dict[str, str]:
 
 
 class _CorrelationFilter(logging.Filter):
+    def __init__(self, *, otel: bool) -> None:
+        super().__init__()
+        self.otel = otel
+
     def filter(self, record: logging.LogRecord) -> bool:
         if not hasattr(record, "correlation_id"):
             record.correlation_id = _correlation_id.get()
+        if (client_id := _client_id.get()) is not None:
+            record.client_id = client_id
+        if self.otel:
+            context = trace.get_current_span().get_span_context()
+            if context.is_valid:
+                record.trace_id = trace.format_trace_id(context.trace_id)
+                record.span_id = trace.format_span_id(context.span_id)
         return True
 
 
@@ -120,7 +139,7 @@ def configure_logging(settings: Settings) -> logging.Logger:
 
     handler = logging.StreamHandler(stream=sys.stderr)
     handler.setFormatter(JsonFormatter() if settings.log_format == "json" else TextFormatter())
-    handler.addFilter(_CorrelationFilter())
+    handler.addFilter(_CorrelationFilter(otel=settings.otel))
     logger.addHandler(handler)
     logger.setLevel(settings.log_level)
     logger.propagate = False
