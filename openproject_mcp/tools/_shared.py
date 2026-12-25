@@ -63,6 +63,7 @@ from typing import Any
 
 from fastmcp.server.dependencies import get_access_token, get_context
 from fastmcp.tools.base import ToolResult
+from opentelemetry import trace
 
 from openproject_mcp.client.cache import TTLCache
 from openproject_mcp.client.errors import (
@@ -495,6 +496,14 @@ def tool_errors[**P, R](
 def _log_outcome(
     func: Callable[..., Any], started: float, correlation_id: str, outcome: str
 ) -> None:
+    # Handled failures return a normal MCP result, so FastMCP sees no exception.
+    span = trace.get_current_span()
+    if span.is_recording():
+        span.set_attribute("openproject.tool", func.__name__)
+        span.set_attribute("openproject.outcome", outcome)
+        span.set_attribute("openproject.correlation_id", correlation_id)
+        if outcome != "ok":
+            span.set_status(trace.StatusCode.ERROR)
     logger.info(
         "tool call",
         extra={

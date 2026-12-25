@@ -12,6 +12,8 @@ PATCH releases are fixes and strictly additive changes only.
 
 ### Added
 
+- `OPENPROJECT_MCP_OTEL=1` exports FastMCP server spans over OTLP/HTTP and
+  links logs to traces. Install the `otel` extra or use the container image.
 - Authenticated tool calls and their upstream requests log the verified client
   ID (token position). Cancelled tool calls now log their outcome.
 - A non-root Docker image serves authenticated HTTP on port 8000. Its health
