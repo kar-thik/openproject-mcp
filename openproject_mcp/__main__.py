@@ -11,6 +11,7 @@ import argparse
 import os.path
 import sys
 from collections.abc import Sequence
+from contextlib import ExitStack
 
 from pydantic import ValidationError
 
@@ -103,6 +104,17 @@ def main(argv: Sequence[str] | None = None) -> int:
         return _fail("invalid configuration", problems)
 
     problems = check_runtime_config(settings, args.transport)
+    tracing = None
+    if settings.otel:
+        try:
+            import openproject_mcp.tracing as tracing
+        except ImportError:
+            problems.append(
+                "OPENPROJECT_MCP_OTEL requires the 'openproject-mcp-server[otel]' extra."
+            )
+        else:
+            if problem := tracing.tracing_problem():
+                problems.append(problem)
     if settings.disabled_tools:
         # Needs the tool registry, so it is imported only when the variable is set.
         from openproject_mcp.server import disabled_tools_problem
@@ -136,17 +148,30 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     server = build_server(settings, transport=args.transport)
     try:
-        if args.transport == "http":
-            server.run(
-                transport="http",
-                host=args.host or settings.http_host,
-                port=args.port or settings.http_port,
-                show_banner=False,
-            )
-        else:
-            server.run(transport="stdio", show_banner=False)
-    except KeyboardInterrupt:
-        return EXIT_INTERRUPTED
+        provider = tracing.start_tracing() if tracing else None
+    except (ValueError, OSError, RuntimeError, ImportError):
+        return _fail("cannot configure OpenTelemetry, check OTEL_* settings")
+    with ExitStack() as cleanup:
+        if provider is not None:
+            cleanup.callback(provider.shutdown)
+        try:
+            if args.transport == "http":
+                middleware = None
+                if tracing is not None and provider is not None:
+                    from starlette.middleware import Middleware
+
+                    middleware = [Middleware(tracing.FlushTracingOnShutdown, cleanup=cleanup)]
+                server.run(
+                    middleware=middleware,
+                    transport="http",
+                    host=args.host or settings.http_host,
+                    port=args.port or settings.http_port,
+                    show_banner=False,
+                )
+            else:
+                server.run(transport="stdio", show_banner=False)
+        except KeyboardInterrupt:
+            return EXIT_INTERRUPTED
     return EXIT_OK
 
 

@@ -32,9 +32,16 @@ classifiers = [
 dependencies = [
     "fastmcp>=4.1.4,<5",
     "mcp-types>=2.3",
+    "opentelemetry-api>=1.30,<2",
     "httpx[http2]>=0.28.1",
     "pydantic>=2.12",
     "pydantic-settings>=2",
+]
+
+[project.optional-dependencies]
+otel = [
+    "opentelemetry-sdk>=1.30,<2",
+    "opentelemetry-exporter-otlp-proto-http>=1.30,<2",
 ]
 
 [project.scripts]
@@ -49,6 +56,7 @@ Changelog = "https://github.com/kar-thik/openproject-mcp/blob/main/CHANGELOG.md"
 
 [dependency-groups]
 dev = [
+    "openproject-mcp-server[otel]",
     "pytest>=8",
     "pytest-asyncio>=0.24",
     "respx>=0.22",

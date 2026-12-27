@@ -248,3 +248,43 @@ def test_user_keys_cannot_be_read_via_upload_root(tmp_path: Path) -> None:
     path.write_text('[{"bearer_token":"incoming", "api_key":"upstream"}]')
     settings = Settings(_env_file=None, url=TEST_URL, user_keys_file=path, upload_root=tmp_path)
     assert any("outside the upload root" in p for p in check_runtime_config(settings, "http"))
+
+
+@pytest.mark.parametrize("mapped", [False, True])
+async def test_audit_records_follow_the_verified_client_across_concurrent_calls(
+    mapped: bool, tmp_path: Path, mock_api: respx.MockRouter, capsys: pytest.CaptureFixture[str]
+) -> None:
+    tokens = ["private-one", "private-two"]
+    if mapped:
+        path = tmp_path / "keys.json"
+        path.write_text(json.dumps([{"bearer_token": t, "api_key": f"key-{t}"} for t in tokens]))
+        settings = Settings(_env_file=None, url=TEST_URL, user_keys_file=path, log_format="json")
+    else:
+        settings = _settings(auth_tokens=",".join(tokens), log_format="json")
+
+    mock_api.get("projects/11").respond(200, json={"id": 11, "identifier": "one", "name": "One"})
+    mock_api.get("projects/22").respond(404, json={"message": "Missing"})
+    async with asgi_server(build_server(settings, transport="http")) as running:
+
+        async def call(token: str, project: int) -> None:
+            async with running.client(headers={"Authorization": f"Bearer {token}"}) as client:
+                await client.call_tool(
+                    "get_project", {"id_or_identifier": project}, raise_on_error=False
+                )
+
+        await asyncio.gather(call(tokens[0], 11), call(tokens[1], 22))
+
+    logs = capsys.readouterr().err
+    assert all(secret not in logs for secret in [*tokens, "test-token"])
+    records = [json.loads(line) for line in logs.splitlines() if line.startswith("{")]
+    calls = [r for r in records if r["message"] == "tool call"]
+    assert len(calls) == 2
+    assert len({r["correlation_id"] for r in calls}) == 2
+    for index, (project, outcome) in enumerate([(11, "ok"), (22, "not_found")], 1):
+        client_id = f"openproject-mcp/token-{index}"
+        event = next(r for r in calls if r["client_id"] == client_id)
+        assert event["outcome"] == outcome
+        upstream = next(r for r in records if r.get("path") == f"projects/{project}")
+        assert upstream["client_id"] == client_id
+        assert upstream["correlation_id"] == event["correlation_id"]
+    assert all("client_id" not in r for r in records if r["message"].startswith("server "))

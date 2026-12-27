@@ -1,0 +1,11 @@
+# Only send packaging inputs to the builder. Keep credentials and local state out.
+**
+!pyproject.toml
+!uv.lock
+!LICENSE
+!README.md
+!openproject_mcp/**/*.py
+!openproject_mcp/py.typed
+openproject_mcp/**/__pycache__/
+openproject_mcp/**/*.pyc
+!scripts/container_health.py
