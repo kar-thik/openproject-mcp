@@ -187,8 +187,8 @@ uv run openproject-mcp-server
 ### Docker over HTTP
 
 The release workflow tags Linux amd64 and arm64 images as
-`ghcr.io/kar-thik/openproject-mcp:X.Y.Z`. For a checkout or an unreleased
-version, build locally as shown below.
+`ghcr.io/kar-thik/openproject-mcp:X.Y.Z`. The workflow does not publish a
+`latest` tag. For a checkout or an unreleased version, build locally as shown below.
 
 Pass credentials at runtime. Set `OPENPROJECT_URL`,
 `OPENPROJECT_API_KEY` and a separate random `OPENPROJECT_MCP_AUTH_TOKENS` value in
@@ -427,13 +427,18 @@ refers to that container. The HTTP/protobuf exporter appends `/v1/traces` to the
 base URL. Set `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` for a complete URL instead.
 Use HTTPS for remote collectors. The SDK reads `OTEL_*` from the environment
 directly. The application's `.env` loader only handles application settings.
-`--check` verifies the extra and collector URL without contacting the collector.
+Only `http/protobuf` is supported. `OTEL_EXPORTER_OTLP_TRACES_PROTOCOL` takes
+precedence over `OTEL_EXPORTER_OTLP_PROTOCOL`. `--check` verifies the extra,
+protocol and collector URL without contacting the collector.
 
 Look up a log record's `trace_id` and `span_id` in your tracing backend. Server
 spans include the MCP method, timing and status. Tool handlers add their name,
 outcome and correlation ID. The exporter removes request arguments, resource
-URIs, session IDs and exception details. It batches spans and flushes them on
-graceful shutdown. No trace output goes to stdout.
+URIs, session IDs and exception details. The exporter batches spans.
+On graceful HTTP shutdown (SIGTERM or Ctrl-C), the server waits up to three
+seconds for pending spans to flush. A slow collector can lose the last batch.
+For stdio, close stdin or use Ctrl-C to flush pending spans. SIGTERM can drop
+them. No trace output goes to stdout.
 
 ## Tools
 

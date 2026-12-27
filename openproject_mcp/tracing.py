@@ -7,20 +7,29 @@ invocation installs it once and shuts it down when the transport exits.
 from __future__ import annotations
 
 import os
+from contextlib import ExitStack
+from threading import Thread
 from urllib.parse import urlsplit
 
+from anyio import CapacityLimiter
+from anyio.to_thread import run_sync
 from opentelemetry import trace
 from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
 from opentelemetry.sdk.resources import Resource
 from opentelemetry.sdk.trace import ReadableSpan, TracerProvider
 from opentelemetry.sdk.trace.export import BatchSpanProcessor
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from openproject_mcp import __version__
+from openproject_mcp.observability import get_logger
+
+logger = get_logger("tracing")
 
 # Unknown method names can be arbitrary client input.
 _METHODS = frozenset(
     {
         "initialize",
+        "server/discover",
         "ping",
         "tools/list",
         "tools/call",
@@ -42,7 +51,12 @@ _METHODS = frozenset(
 
 
 def tracing_problem() -> str | None:
-    """Validate the collector address without starting a worker or opening a connection."""
+    """Validate the protocol and collector address without contacting the collector."""
+    protocol = os.getenv("OTEL_EXPORTER_OTLP_TRACES_PROTOCOL") or os.getenv(
+        "OTEL_EXPORTER_OTLP_PROTOCOL"
+    )
+    if protocol and protocol.strip().lower() != "http/protobuf":
+        return "Only OTLP/HTTP is supported. Set OTEL_EXPORTER_OTLP_TRACES_PROTOCOL=http/protobuf."
     endpoint = os.getenv("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT") or os.getenv(
         "OTEL_EXPORTER_OTLP_ENDPOINT"
     )
@@ -115,3 +129,42 @@ def start_tracing() -> TracerProvider:
         provider.shutdown()
         raise ValueError("A tracer provider is already installed.")
     return provider
+
+
+class FlushTracingOnShutdown:
+    """Drain the CLI provider before Uvicorn replays SIGTERM."""
+
+    def __init__(self, app: ASGIApp, cleanup: ExitStack) -> None:
+        self.app = app
+        self.cleanup = cleanup
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "lifespan":
+            await self.app(scope, receive, send)
+            return
+
+        async def send_with_flush(message: Message) -> None:
+            if message["type"] in {"lifespan.shutdown.complete", "lifespan.shutdown.failed"}:
+                await self._drain()
+            await send(message)
+
+        await self.app(scope, receive, send_with_flush)
+
+    async def _drain(self) -> None:
+        # SDK shutdown drains the batch. Transfer ownership before starting
+        # the worker so the CLI cannot wait again after a timeout.
+        shutdown = self.cleanup.pop_all().close
+
+        def drain() -> None:
+            try:
+                shutdown()
+            except Exception:
+                logger.warning("Tracing flush failed")
+
+        # Python waits for abandoned AnyIO workers on exit. Only run the
+        # bounded join in AnyIO, without queuing behind other worker tasks.
+        worker = Thread(target=drain, daemon=True)
+        worker.start()
+        await run_sync(worker.join, 3, limiter=CapacityLimiter(1))
+        if worker.is_alive():
+            logger.warning("Tracing flush timed out")

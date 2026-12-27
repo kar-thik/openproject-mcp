@@ -5,8 +5,9 @@ from __future__ import annotations
 import json
 import os
 import sys
+from contextlib import ExitStack
 from pathlib import Path
-from unittest.mock import Mock
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 import requests
@@ -52,6 +53,33 @@ def test_check_validates_endpoint_without_starting_exporter(
     err = capsys.readouterr().err
     assert "collector URL" in err and "secret" not in err
     exporter.assert_not_called()
+
+
+def test_check_respects_traces_protocol_override(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("OTEL_EXPORTER_OTLP_PROTOCOL", "grpc")
+    assert main(["--check"]) == EXIT_CONFIG_ERROR
+    monkeypatch.setenv("OTEL_EXPORTER_OTLP_TRACES_PROTOCOL", "http/protobuf")
+    assert main(["--check"]) == 0
+    monkeypatch.setenv("OTEL_EXPORTER_OTLP_PROTOCOL", "http/protobuf")
+    monkeypatch.setenv("OTEL_EXPORTER_OTLP_TRACES_PROTOCOL", "grpc")
+    assert main(["--check"]) == EXIT_CONFIG_ERROR
+
+
+async def test_failed_shutdown_drains_before_forwarding_failure() -> None:
+    shutdown = Mock()
+    message = {"type": "lifespan.shutdown.failed", "message": "failed"}
+    send = AsyncMock()
+
+    async def app(scope, receive, forward):
+        await forward(message)
+        shutdown.assert_called_once()
+
+    with ExitStack() as cleanup:
+        cleanup.callback(shutdown)
+        middleware = tracing.FlushTracingOnShutdown(app, cleanup)
+        await middleware({"type": "lifespan"}, AsyncMock(), send)
+    send.assert_awaited_once_with(message)
+    shutdown.assert_called_once()
 
 
 def test_missing_extra_only_matters_when_enabled(
@@ -149,6 +177,12 @@ def test_otlp_http_sends_only_safe_server_fields_on_shutdown(
         ) as span:
             span.record_exception(ValueError("private-exception"))
             span.set_status(trace.StatusCode.ERROR, "private-description")
+        with tracer.start_as_current_span(
+            "handshake",
+            kind=trace.SpanKind.SERVER,
+            attributes={"mcp.method.name": "server/discover"},
+        ):
+            pass
         with tracer.start_as_current_span("private-internal"):
             pass
         with tracer.start_as_current_span(
@@ -166,4 +200,4 @@ def test_otlp_http_sends_only_safe_server_fields_on_shutdown(
     assert b"private-" not in request.body
     batch = ExportTraceServiceRequest.FromString(request.body)
     spans = batch.resource_spans[0].scope_spans[0].spans
-    assert [s.name for s in spans] == ["resources/read", "mcp.request"]
+    assert [s.name for s in spans] == ["resources/read", "server/discover", "mcp.request"]

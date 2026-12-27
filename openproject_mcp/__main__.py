@@ -11,6 +11,7 @@ import argparse
 import os.path
 import sys
 from collections.abc import Sequence
+from contextlib import ExitStack
 
 from pydantic import ValidationError
 
@@ -150,21 +151,27 @@ def main(argv: Sequence[str] | None = None) -> int:
         provider = tracing.start_tracing() if tracing else None
     except (ValueError, OSError, RuntimeError, ImportError):
         return _fail("cannot configure OpenTelemetry, check OTEL_* settings")
-    try:
-        if args.transport == "http":
-            server.run(
-                transport="http",
-                host=args.host or settings.http_host,
-                port=args.port or settings.http_port,
-                show_banner=False,
-            )
-        else:
-            server.run(transport="stdio", show_banner=False)
-    except KeyboardInterrupt:
-        return EXIT_INTERRUPTED
-    finally:
+    with ExitStack() as cleanup:
         if provider is not None:
-            provider.shutdown()
+            cleanup.callback(provider.shutdown)
+        try:
+            if args.transport == "http":
+                middleware = None
+                if tracing is not None and provider is not None:
+                    from starlette.middleware import Middleware
+
+                    middleware = [Middleware(tracing.FlushTracingOnShutdown, cleanup=cleanup)]
+                server.run(
+                    middleware=middleware,
+                    transport="http",
+                    host=args.host or settings.http_host,
+                    port=args.port or settings.http_port,
+                    show_banner=False,
+                )
+            else:
+                server.run(transport="stdio", show_banner=False)
+        except KeyboardInterrupt:
+            return EXIT_INTERRUPTED
     return EXIT_OK
 
 
