@@ -10,6 +10,8 @@ PATCH releases are fixes and strictly additive changes only.
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-27
+
 ### Added
 
 - `OPENPROJECT_MCP_OTEL=1` exports FastMCP server spans over OTLP/HTTP and
@@ -19,6 +21,13 @@ PATCH releases are fixes and strictly additive changes only.
 - A non-root Docker image for Linux amd64 and arm64 serves authenticated
   HTTP on port 8000. Its health check verifies the bearer challenge on `/mcp`
   without contacting OpenProject.
+
+### Changed
+
+- `OPENPROJECT_MCP_OTEL=1` now requires the `otel` extra. In 0.5.2 the
+  variable was accepted and had no effect; the server now refuses to start
+  when it is set without the extra, or with an OTLP protocol other than
+  `http/protobuf`. Unset it or install `openproject-mcp-server[otel]`.
 
 ## [0.5.2] - 2026-12-25
 
